@@ -271,17 +271,19 @@ export { clientIp, Rejection };
 export const BULK_THEME = `
 .bulk-submit{--bs-accent:var(--orange);--bs-pass:var(--green);--bs-fail:#b3261e;--bs-flag:var(--warn);--bs-bg:var(--card);--bs-fg:var(--ink);--bs-muted:var(--muted);--bs-border:var(--line);--bs-radius:var(--radius);--bs-font:var(--sans);--bs-mono:var(--mono);max-width:none}
 .bulk-submit button{color:#fff}
+.bulk-submit .bs-title{font:600 22px/1.2 var(--sans);margin:0 0 8px;letter-spacing:0}
 `;
 
 export function bulkWidget() {
+  // The page has its own h1; the widget's heading becomes a section heading.
   return renderWidget({
     action: BULK_BASE,
-    title: 'Submit web apps in bulk',
+    title: 'Paste your list',
     intro:
       'Paste one domain or a thousand: one per line, or separated by commas or spaces (CSV, JSON and OPML work too). Each one is validated (DNS, HTTPS, not parked, not already listed, has an installable web app manifest), scanned (reputation, adult, noindex), read and described, screenshotted and listed on its own. Nothing waits for a person, and every pass or fail says why.',
     placeholder: 'yourapp.com\nhttps://another.app\nthird.dev',
     button: 'Validate, scan and list',
-  });
+  }).replace(/<h1>([\s\S]*?)<\/h1>/, '<h2 class="bs-title">$1</h2>');
 }
 
 /* --------------------------------------------------------------- images -- */

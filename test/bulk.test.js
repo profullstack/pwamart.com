@@ -285,6 +285,8 @@ d('bulk: end to end against Postgres', () => {
     expect(pageRes.status).toBe(200);
     const html = await pageRes.text();
     expect(html).toContain('class="bulk-submit');
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toContain('<h2 class="bs-title">Paste your list</h2>');
     expect(html).toContain('/api/submit/bulk');
     expect(html).toContain('50 domains a day');
     expect(html).not.toContain('—');
