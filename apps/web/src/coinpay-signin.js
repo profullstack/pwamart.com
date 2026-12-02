@@ -1,14 +1,7 @@
-import { randomBytes } from 'node:crypto';
 import { db } from '@pwamart/db';
 import { saveOpenProfileContact } from '@profullstack/profile';
-import {
-  exchangeCoinPayCode,
-  fetchCoinPayUserinfo,
-  generateCoinPayPkcePair,
-  getCoinPayAuthorizeUrl,
-  validateCoinPayState,
-} from '@profullstack/stack/coinpay';
-import { coinpayFetch } from './coinpay-ua.js';
+import { SIGN_IN_SCOPES, authorizeUrl, finishSignIn, pkce, randomToken, sameState } from '@profullstack/coinpay-onboard/oauth';
+import { COINPAY_UA } from './coinpay-ua.js';
 import { getCookie } from 'hono/cookie';
 import * as auth from './auth.js';
 import { grantPass, passFromClaims } from './billing.js';
@@ -18,12 +11,14 @@ import { profiles } from './user-profile.js';
 
 /**
  * Sign in with CoinPay: the house identity provider (OIDC at coinpayportal.com,
- * authorization code + PKCE), through the shared @profullstack/stack/coinpay helpers.
+ * authorization code + PKCE S256 + nonce), through @profullstack/coinpay-onboard/oauth.
+ * The callback checks `state`, then finishSignIn() exchanges the code, checks the
+ * id_token (iss, aud, exp, nonce) and that userinfo's sub matches it.
  *
- * Linking is by `sub` (the CoinPay DID) only, never by email: CoinPay does not
- * verify emails. So: a returning sub signs in; a signed-in user who connects gets
- * the sub attached; an email that already belongs to an account is NOT taken over:
- * that person signs in by email and connects.
+ * Linking is by `sub` only, never by email: CoinPay does not verify emails. So: a
+ * returning sub signs in; a signed-in user who connects gets the sub attached; any
+ * other sub gets a NEW account of its own, whatever email CoinPay reports. The email
+ * is never looked up, so sign-in neither takes over nor reveals an existing account.
  *
  * A new CoinPay account never gets CoinPay's email as its own address: users.email
  * is what magic links, ADMIN_EMAILS and org invites trust, so it holds only an
@@ -35,8 +30,13 @@ export const COINPAY_EMAIL_DOMAIN = 'coinpay.pwamart.com';
 export const placeholderEmail = (sub) => `${String(sub).replace(/[^a-z0-9]/gi, '').slice(-24).toLowerCase()}@${COINPAY_EMAIL_DOMAIN}`;
 
 const COOKIE = 'pm_cp';
-const SCOPES = 'openid profile email did';
-let fetchImpl = coinpayFetch;
+// pwamart's own User-Agent on every call to CoinPay (the package would otherwise set its default).
+const uaFetch = (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  headers.set('user-agent', COINPAY_UA);
+  return fetch(input, { ...init, headers });
+};
+let fetchImpl = uaFetch;
 /** Tests swap CoinPay for a fake. */
 export const setCoinPayFetch = (f) => {
   fetchImpl = f;
@@ -50,13 +50,15 @@ const cookieAttrs = () => `Path=/api/v1/coinpay; HttpOnly; SameSite=Lax; Max-Age
 export function mountCoinPaySignin(app) {
   app.get('/api/v1/coinpay/login', (c) => {
     if (!enabled()) return c.redirect('/signin?error=coinpay-off', 302);
-    const state = randomBytes(24).toString('base64url');
-    const { codeVerifier, codeChallenge } = generateCoinPayPkcePair();
+    const state = randomToken();
+    const nonce = randomToken();
+    const { verifier, challenge } = pkce();
     const next = safeNext(c.req.query('next'));
-    const payload = Buffer.from(JSON.stringify({ state, codeVerifier, next })).toString('base64url');
+    // state, nonce and the PKCE verifier stay in this browser's HttpOnly, 10-minute cookie.
+    const payload = Buffer.from(JSON.stringify({ state, nonce, verifier, next })).toString('base64url');
     c.header('set-cookie', `${COOKIE}=${payload}; ${cookieAttrs()}`);
     return c.redirect(
-      getCoinPayAuthorizeUrl({ issuer: config.coinpayOAuth.issuer, clientId: config.coinpayOAuth.clientId, redirectUri: redirectUri(), state, codeChallenge, scopes: SCOPES }),
+      authorizeUrl({ clientId: config.coinpayOAuth.clientId, redirectUri: redirectUri(), state, nonce, challenge, scopes: SIGN_IN_SCOPES, base: config.coinpayOAuth.issuer }),
       302,
     );
   });
@@ -71,20 +73,23 @@ export function mountCoinPaySignin(app) {
     }
     c.header('set-cookie', `${COOKIE}=; ${cookieAttrs().replace('Max-Age=600', 'Max-Age=0')}`);
     if (c.req.query('error')) return fail('coinpay-denied');
-    if (!validateCoinPayState(c.req.query('state'), saved?.state)) return fail('coinpay-state');
+    if (!sameState(saved?.state, c.req.query('state'))) return fail('coinpay-state');
+    if (!c.req.query('code') || typeof saved.verifier !== 'string' || typeof saved.nonce !== 'string') return fail('coinpay-expired');
 
     let claims;
     try {
-      const tokens = await exchangeCoinPayCode({
-        issuer: config.coinpayOAuth.issuer,
+      const result = await finishSignIn({
         code: c.req.query('code'),
-        redirectUri: redirectUri(),
+        verifier: saved.verifier,
+        nonce: saved.nonce,
         clientId: config.coinpayOAuth.clientId,
         clientSecret: config.coinpayOAuth.clientSecret,
-        codeVerifier: saved.codeVerifier,
+        redirectUri: redirectUri(),
+        base: config.coinpayOAuth.issuer,
         fetch: fetchImpl,
       });
-      claims = await fetchCoinPayUserinfo({ issuer: config.coinpayOAuth.issuer, accessToken: tokens.access_token, fetch: fetchImpl });
+      // userinfo carries pass + openprofile_url; its sub is checked against the id_token.
+      claims = { ...result.userinfo, sub: result.sub };
     } catch (err) {
       console.error(`[coinpay-signin] ${err.message}`);
       return fail('coinpay-failed');
@@ -122,11 +127,7 @@ export function mountCoinPaySignin(app) {
     }
     [user] = await sql`select * from users where coinpay_sub = ${claims.sub}`;
     if (!user) {
-      const email = String(claims.email ?? '').trim().toLowerCase();
-      if (email) {
-        const [taken] = await sql`select id from users where lower(email) = ${email}`;
-        if (taken) return fail('coinpay-email-exists');
-      }
+      // A sub we have not seen: its own new account. CoinPay's email is never looked up.
       [user] = await sql`
         insert into users (email, name, coinpay_sub)
         values (${placeholderEmail(claims.sub)}, ${claims.name ?? null}, ${claims.sub})

@@ -3,7 +3,7 @@
  * A fixture PWA is served locally and the inspector is allowed to fetch it.
  * Without DATABASE_URL these tests are skipped (the unit tests still run).
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, createHmac, generateKeyPairSync, randomBytes } from 'node:crypto';
 
 const HAS_DB = Boolean(process.env.DATABASE_URL);
@@ -738,17 +738,34 @@ d('OAuth 2.1 sign-in for the CLI, TUI and MCP', () => {
 });
 
 d('Sign in with CoinPay', () => {
-  let cp, claims;
+  let cp, claims, idToken, calls;
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const jwt = (payload) => `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}.sig`;
+  // The id_token CoinPay would mint for this sign-in; tests override fields to break it.
+  const goodIdToken = (nonce, over = {}) =>
+    jwt({ iss: 'https://coinpayportal.com', aud: 'cp_test', sub: claims.sub, exp: Math.floor(Date.now() / 1000) + 3600, nonce, ...over });
   const cookieFrom = (res, name) => (res.headers.getSetCookie?.() ?? [res.headers.get('set-cookie')]).map((h) => h?.split(';')[0]).find((h) => h?.startsWith(`${name}=`));
-  async function roundTrip(extraCookie = '') {
+  async function roundTrip(extraCookie = '', { state: forceState } = {}) {
     const start = await app.request('/api/v1/coinpay/login?next=/console/apps');
     expect(start.status).toBe(302);
     const auth = new URL(start.headers.get('location'));
     expect(auth.origin + auth.pathname).toBe('https://coinpayportal.com/api/oauth/authorize');
     expect(auth.searchParams.get('code_challenge_method')).toBe('S256');
-    const state = auth.searchParams.get('state');
+    expect(auth.searchParams.get('code_challenge')).toBeTruthy();
+    expect(auth.searchParams.get('scope')).toBe('openid profile email');
+    const nonce = auth.searchParams.get('nonce');
+    expect(nonce?.length).toBeGreaterThan(20);
+    const startCookie = (start.headers.getSetCookie?.() ?? []).find((h) => h.startsWith('pm_cp='));
+    expect(startCookie).toContain('HttpOnly');
+    expect(startCookie).toContain('SameSite=Lax');
+    idToken = idToken === undefined ? goodIdToken(nonce) : typeof idToken === 'function' ? idToken(nonce) : idToken;
+    const state = forceState ?? auth.searchParams.get('state');
     const jar = [cookieFrom(start, 'pm_cp'), extraCookie].filter(Boolean).join('; ');
-    return app.request(`/api/v1/coinpay/callback?code=abc&state=${state}`, { headers: { cookie: jar } });
+    try {
+      return await app.request(`/api/v1/coinpay/callback?code=abc&state=${state}`, { headers: { cookie: jar } });
+    } finally {
+      idToken = undefined;
+    }
   }
 
   test('setup', async () => {
@@ -757,17 +774,23 @@ d('Sign in with CoinPay', () => {
     cp = await import('../apps/web/src/coinpay-signin.js');
     cp.setCoinPayFetch(async (url) => {
       const u = new URL(url);
+      calls.push(u.pathname);
       const json = (b) => new Response(JSON.stringify(b), { headers: { 'content-type': 'application/json' } });
-      if (u.pathname === '/api/oauth/token') return json({ access_token: 'cp_access', token_type: 'Bearer', expires_in: 3600 });
+      if (u.pathname === '/api/oauth/token') return json({ access_token: 'cp_access', token_type: 'Bearer', expires_in: 3600, ...(idToken ? { id_token: idToken } : {}) });
       if (u.pathname === '/api/oauth/userinfo') return json(claims);
       return new Response('{}', { status: 404 });
     });
+  });
+  beforeEach(() => {
+    calls = [];
+    idToken = undefined;
   });
 
   test('a new CoinPay user gets an account and a session; next time, the same one', async () => {
     claims = { sub: 'did:key:zJack', email: 'jack@example.test', name: 'Jack' };
     const res = await roundTrip();
     expect(res.headers.get('location')).toBe('/console/apps');
+    expect(calls).toEqual(['/api/oauth/token', '/api/oauth/userinfo']);
     const session = cookieFrom(res, 'pm_session');
     expect(session).toBeTruthy();
     const me = await app.request('/api/v1/me', { headers: { cookie: session } });
@@ -777,14 +800,22 @@ d('Sign in with CoinPay', () => {
     const [{ n }] = await db()`select count(*)::int as n from users where coinpay_sub = 'did:key:zJack'`;
     expect(n).toBe(1);
     expect(cookieFrom(again, 'pm_session')).toBeTruthy();
+    const [{ id }] = await db()`select id from users where coinpay_sub = 'did:key:zJack'`;
+    expect((await (await app.request('/api/v1/me', { headers: { cookie: cookieFrom(again, 'pm_session') } })).json()).user.id).toBe(id);
   });
 
-  test('an email that already has an account is not taken over', async () => {
+  test("a CoinPay login carrying an existing user's email gets its own account, never theirs", async () => {
+    const [alice] = await db()`select id from users where email = 'alice@example.test'`;
     claims = { sub: 'did:key:zMallory', email: 'alice@example.test' };
     const res = await roundTrip();
-    expect(res.headers.get('location')).toBe('/signin?error=coinpay-email-exists');
-    expect(cookieFrom(res, 'pm_session')).toBeFalsy();
-    const [{ coinpay_sub }] = await db()`select coinpay_sub from users where email = 'alice@example.test'`;
+    // No refusal that would reveal alice has an account: a fresh one, bound by sub.
+    expect(res.headers.get('location')).toBe('/console/apps');
+    const session = cookieFrom(res, 'pm_session');
+    expect(session).toBeTruthy();
+    const me = (await (await app.request('/api/v1/me', { headers: { cookie: session } })).json()).user;
+    expect(me.id).not.toBe(alice.id);
+    expect(me.email).toBe('didkeyzmallory@coinpay.pwamart.com');
+    const [{ coinpay_sub }] = await db()`select coinpay_sub from users where id = ${alice.id}`;
     expect(coinpay_sub).toBeNull();
   });
 
@@ -812,7 +843,7 @@ d('Sign in with CoinPay', () => {
     }
   });
 
-  test('a signed-in user connects CoinPay; a forged state is refused', async () => {
+  test('a signed-in user connects CoinPay', async () => {
     const link = await auth.createLoginLink('kim@example.test');
     const s = await auth.consumeLoginLink(new URL(link).searchParams.get('t'));
     claims = { sub: 'did:key:zKim', email: 'kim@coinpay.example' };
@@ -820,9 +851,41 @@ d('Sign in with CoinPay', () => {
     expect(res.headers.get('location')).toBe('/console/apps');
     const [{ coinpay_sub }] = await db()`select coinpay_sub from users where email = 'kim@example.test'`;
     expect(coinpay_sub).toBe('did:key:zKim');
-    const start = await app.request('/api/v1/coinpay/login');
-    const forged = await app.request('/api/v1/coinpay/callback?code=abc&state=nope', { headers: { cookie: cookieFrom(start, 'pm_cp') } });
+  });
+
+  test('a state mismatch is refused before any token exchange', async () => {
+    claims = { sub: 'did:key:zForged' };
+    const forged = await roundTrip('', { state: 'nope' });
     expect(forged.headers.get('location')).toBe('/signin?error=coinpay-state');
+    // No cookie at all: also refused, also without calling CoinPay.
+    const bare = await app.request('/api/v1/coinpay/callback?code=abc&state=whatever');
+    expect(bare.headers.get('location')).toMatch(/^\/signin\?error=coinpay-(expired|state)$/);
+    expect(calls).toEqual([]);
+    const [{ n }] = await db()`select count(*)::int as n from users where coinpay_sub = 'did:key:zForged'`;
+    expect(n).toBe(0);
+  });
+
+  test('a bad id_token is a sign-in error, never a 500 or a session', async () => {
+    claims = { sub: 'did:key:zToken', email: 'token@example.test' };
+    const now = Math.floor(Date.now() / 1000);
+    const cases = {
+      'wrong nonce': () => goodIdToken('not-the-nonce'),
+      'no nonce': (n) => goodIdToken(n, { nonce: undefined }),
+      'no id_token': null,
+      'wrong audience': (n) => goodIdToken(n, { aud: 'someone_else' }),
+      'wrong issuer': (n) => goodIdToken(n, { iss: 'https://evil.example' }),
+      expired: (n) => goodIdToken(n, { exp: now - 3600 }),
+      'sub differs from userinfo': (n) => goodIdToken(n, { sub: 'did:key:zOther' }),
+      'not a JWT': 'garbage',
+    };
+    for (const [why, token] of Object.entries(cases)) {
+      idToken = token;
+      const res = await roundTrip();
+      expect({ why, status: res.status, location: res.headers.get('location') }).toEqual({ why, status: 302, location: '/signin?error=coinpay-failed' });
+      expect(cookieFrom(res, 'pm_session')).toBeFalsy();
+    }
+    const [{ n }] = await db()`select count(*)::int as n from users where coinpay_sub = 'did:key:zToken'`;
+    expect(n).toBe(0);
   });
 });
 

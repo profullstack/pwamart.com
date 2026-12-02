@@ -131,7 +131,6 @@ async function refreshMe() {
 /* -------------------------------------------------------------- sign in -- */
 
 const SIGNIN_ERRORS = {
-  'coinpay-email-exists': 'That CoinPay account uses an email that already has a pwamart account. Sign in with the email link below, then connect CoinPay under API keys & passkeys.',
   'coinpay-denied': 'CoinPay sign-in was cancelled.',
   'coinpay-state': 'That CoinPay sign-in did not start here. Try again.',
   'coinpay-expired': 'That CoinPay sign-in took too long. Try again.',
