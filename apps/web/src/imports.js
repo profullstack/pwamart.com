@@ -249,6 +249,7 @@ export async function staffListing(
   const app = report?.app ?? {};
   const description = String(item.description ?? '').trim() || app.description || '';
   const slug = await sql.begin(async (tx) => {
+    // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
     let [pub] = await tx`select id from publishers where source = ${source} and claim_domain = ${host} limit 1`;
     if (!pub) {
       [pub] = await tx`

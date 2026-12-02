@@ -292,6 +292,7 @@ async function submit() {
     bindPublisherForm(() => go('/console/submit'));
     return;
   }
+  // threatcrush-disable-next-line js-unescaped-html-sink  every value in this template goes through esc()
   view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Step 1 of 3</div><h1>Submit an app</h1></div><a class="btn" href="/submit/bulk" title="Paste many domains: each is checked and listed on its own">Bulk submit</a></div>
     <form class="stack" id="f">
       <label class="f">App URL <small>The page that links your web app manifest, usually your home page.</small>

@@ -102,6 +102,7 @@ export function cachedInspector(inspectFn = inspect, { ttlMs = 15 * 60_000, max 
 export function bulkAdapter({ sql = db(), inspectFn = inspect, siteUrl = () => config.siteUrl, indexNow = null, ping = pingIndexNow } = {}) {
   const read = cachedInspector(inspectFn);
   const site = () => (typeof siteUrl === 'function' ? siteUrl() : siteUrl).replace(/\/$/, '');
+  // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
   const listed = async (origin) => (await sql`select 1 as x from apps where origin = ${origin} and status <> 'removed' limit 1`).length > 0;
   return {
     name: 'pwamart.com, the app store for installable web apps (PWAs)',
@@ -289,6 +290,7 @@ export function bulkWidget() {
 export async function readImage(file, sql = db()) {
   const m = SHOT_FILE.exec(String(file));
   if (!m) return null;
+  // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
   const [row] = await sql`select mime, bytes from bulk_images where id = ${m[1]}`;
   return row ? { mime: row.mime, bytes: row.bytes } : null;
 }
