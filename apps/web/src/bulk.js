@@ -303,3 +303,30 @@ export async function sweepImages({ sql = db(), olderThan = '1 day' } = {}) {
     returning b.id`;
   return gone.length;
 }
+
+/**
+ * A bulk listing whose screenshot failed (a blank page, the relay busy) gets
+ * another try every few hours for its first two days: the picture goes first in
+ * its screenshots once one is taken. Nothing waits for a person.
+ */
+export async function retryScreenshots({ sql = db(), shooter = nonBlankScreenshots(), max = 5, withinDays = 2 } = {}) {
+  const adapter = bulkAdapter({ sql });
+  // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+  const due = await sql`
+    select id, url, origin, screenshots from apps
+    where source = 'bulk' and status = 'published' and published_at > now() - make_interval(days => ${withinDays})
+      and screenshots::text not like '%/shots/%'
+    order by published_at limit ${max}`;
+  let taken = 0;
+  for (const a of due) {
+    const r = await shooter.capture(a.url).catch(() => ({}));
+    if (!r.desktop) continue;
+    const src = await adapter.saveImage({ origin: a.origin, kind: 'screenshot', ...r.desktop });
+    if (!src) continue;
+    const shots = [{ src, sizes: `${r.desktop.width}x${r.desktop.height}`, label: 'Home page', form: 'wide' }, ...(a.screenshots ?? [])].slice(0, 8);
+    // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+    await sql`update apps set screenshots = ${sql.json(shots)}, updated_at = now() where id = ${a.id}`;
+    taken++;
+  }
+  return { due: due.length, taken };
+}

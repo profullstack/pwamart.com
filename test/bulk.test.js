@@ -311,6 +311,19 @@ d('bulk: end to end against Postgres', () => {
     expect(left.map((x) => x.id)).toContain(bulkMod.imageId('https://notes-fixture.app'));
   });
 
+  test('a bulk listing without a screenshot gets one on a later try', async () => {
+    await sql`update apps set screenshots = ${sql.json([{ src: 'https://games-fixture.app/m.png' }])} where slug = 'games-fixture'`;
+    const png = new Uint8Array(30_000);
+    const blank = { capture: async () => ({ errors: ['blank page'] }) };
+    expect(await bulkMod.retryScreenshots({ sql, shooter: blank })).toEqual({ due: 1, taken: 0 });
+    const real = { capture: async () => ({ desktop: { bytes: png, mime: 'image/png', width: 1280, height: 900, via: 'fake' }, errors: [] }) };
+    expect(await bulkMod.retryScreenshots({ sql, shooter: real })).toEqual({ due: 1, taken: 1 });
+    const [g] = await sql`select screenshots from apps where slug = 'games-fixture'`;
+    expect(g.screenshots[0].src).toBe(`${SITE}/shots/${bulkMod.imageId('https://games-fixture.app')}.png`);
+    expect(g.screenshots[1].src).toBe('https://games-fixture.app/m.png');
+    expect(await bulkMod.retryScreenshots({ sql, shooter: real })).toEqual({ due: 0, taken: 0 });
+  });
+
   test('MCP bulk_submit and bulk_status', async () => {
     const rpc = async (name, args) =>
       (await (await app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.9' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
