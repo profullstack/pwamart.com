@@ -260,6 +260,36 @@ export const TOOLS = [
     description: 'Subscribe an email address to the pwamart newsletter. A confirmation email is sent; nothing else is until it is tapped.',
     inputSchema: { type: 'object', properties: { email: { type: 'string' } }, required: ['email'], additionalProperties: false },
   },
+  {
+    name: 'bulk_submit',
+    title: 'Bulk Submit Web Apps',
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
+    description:
+      'List many web apps at once: pass domains (newline, comma or space separated, or an array). Each is validated (DNS, HTTPS, not parked, not already listed, an installable web app manifest), scanned (reputation, adult, noindex), described by AI, screenshotted and published under an unclaimed publisher its owner can claim, with no human step. Sites without a web app manifest are rejected with that reason. Returns a batchId at once; the work runs in the background, so follow it with bulk_status. Caps per day: 50 domains anonymously, 1,000 with an API key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domains: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'e.g. "notes.app\\nhttps://another.app" or ["notes.app", "another.app"]',
+        },
+      },
+      required: ['domains'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'bulk_status',
+    title: 'Bulk Submit Status',
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+    description: 'Where a bulk submit is: counts (queued, running, done, rejected, failed), finished, and per domain its stage, pass/fail reason and listing URL. full=false (default) lists only domains that are finished.',
+    inputSchema: {
+      type: 'object',
+      properties: { batchId: { type: 'string' }, full: { type: 'boolean', description: 'every domain, unfinished ones too' } },
+      required: ['batchId'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export function installInstructions(app, platform = 'desktop') {
@@ -364,6 +394,23 @@ export async function callTool(name, args, call, siteUrl) {
       return text(await call(`/apps/${encodeURIComponent(args.slug)}/releases`));
     case 'follow':
       return text(await call('/follow', json('POST', { kind: args.kind ?? 'app', slug: args.slug, email: args.email })));
+    case 'bulk_submit': {
+      const r = await call('/submit/bulk', json('POST', { domains: args.domains }));
+      return text({ ...r, next: `bulk_status { "batchId": "${r.batchId}" }`, page: `${siteUrl}/submit/bulk` });
+    }
+    case 'bulk_status': {
+      const s = await call(`/submit/bulk/${encodeURIComponent(args.batchId)}`);
+      const items = (args.full ? s.items : s.items.filter((i) => ['done', 'rejected', 'failed'].includes(i.state))).map((i) => ({
+        domain: i.origin,
+        state: i.state,
+        stage: i.stage,
+        reason: i.reason,
+        url: i.url,
+        category: i.category,
+        screenshot: i.screenshot,
+      }));
+      return text({ batchId: s.id, total: s.total, finished: s.finished, counts: s.counts, items });
+    }
     case 'subscribe_newsletter':
       return text(await call('/newsletter/subscribe', json('POST', { email: args.email, source: 'mcp' })));
     default:
@@ -378,7 +425,7 @@ export async function handleRpc(req, { call, siteUrl, version }) {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: 'pwamart', version },
-        instructions: 'pwamart is an app store for installable web apps (PWAs). Search with search_apps (surface=cli|api|mcp|desktop for apps that are also a CLI, API, MCP server or desktop app), read one with get_app, use install_app for platform steps, and list_collections / get_collection for agentic workflow bundles that install in one command. Publishing tools need an API key.',
+        instructions: 'pwamart is an app store for installable web apps (PWAs). Search with search_apps (surface=cli|api|mcp|desktop for apps that are also a CLI, API, MCP server or desktop app), read one with get_app, use install_app for platform steps, and list_collections / get_collection for agentic workflow bundles that install in one command. Publishing tools need an API key. bulk_submit lists many installable web apps at once (each checked, described and screenshotted with no human step); follow it with bulk_status.',
       };
     case 'tools/list':
       return { tools: TOOLS };

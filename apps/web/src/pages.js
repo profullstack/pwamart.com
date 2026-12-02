@@ -848,7 +848,7 @@ export function developersPage({ stats }) {
     <p class="lede">Paste your app's URL. pwamart reads your manifest, grades installability, and builds the listing. Prove you own the domain and publish.</p>
   </section>
   <section class="block" id="submit"><h2>1 · Submit</h2>
-    <p>In the <a href="/console/submit">console</a>, or from a terminal:</p>
+    <p>In the <a href="/console/submit">console</a>, or from a terminal (many at once: <a href="/submit/bulk">bulk submit</a>):</p>
     <div class="term"><div><span class="p">$</span> curl -fsSL ${e(site)}/install.sh | sh</div><div><span class="p">$</span> pwamart login</div><div><span class="p">$</span> pwamart submit https://your.app --publisher you</div></div>
     <p>Required to publish: HTTPS, a linked manifest with <code>name</code>, 192 and 512px icons, <code>display: standalone</code> and a same-origin <code>start_url</code>. A service worker, a maskable icon, screenshots and an <code>id</code> are recommended and shown on your page.</p>
   </section>
@@ -935,6 +935,42 @@ export function developersPage({ stats }) {
   </section>
 </div>`;
   return layout({ title: 'Developers', path: '/developers', body, stats });
+}
+
+/* ----------------------------------------------------------- bulk submit -- */
+
+/** /submit/bulk: the paste box (@profullstack/bulk-submit's widget) inside our layout. */
+export function bulkSubmitPage({ stats, widget, theme = '', caps, user = null }) {
+  const n = (v) => Number(v).toLocaleString('en-US');
+  const allowance = user
+    ? user.is_admin
+      ? 'You are signed in as staff: no daily limit.'
+      : `You are signed in: up to ${n(caps.member)} domains a day.`
+    : `Without an account: ${n(caps.anonymous)} domains a day per address. <a href="/signin?next=/submit/bulk">Sign in</a> (or send a <code>pm_live_</code> API key) for ${n(caps.member)}.`;
+  const site = config.siteUrl;
+  const body = `<div class="wrap" style="max-width:900px">
+  <section class="block" style="padding-top:48px">
+    <div class="eyebrow">Bulk submit</div>
+    <h1 style="margin:10px 0 14px">Paste a list. Every web app lists itself.</h1>
+    <p class="lede">pwamart lists installable web apps. Each domain you paste is checked for a web app manifest that passes the install checks, scanned, described, screenshotted and published under an unclaimed publisher, with no review queue. The owner claims it later by proving the domain. One app at a time, with drafts and your own publisher: <a href="/console/submit">the console</a>.</p>
+    <p class="muted" style="font-size:14.5px">${allowance}</p>
+  </section>
+  <section class="block" style="padding-top:0">
+    <style>${theme}</style>
+    ${widget}
+  </section>
+  <section class="block"><h2>From a terminal or an agent</h2>
+    <div class="term"><div><span class="p">$</span> pwamart bulk domains.txt</div><div><span class="p">$</span> curl -X POST ${e(site)}/api/submit/bulk -H 'content-type: text/plain' --data-binary @domains.txt</div></div>
+    <p>MCP: <code>bulk_submit</code> and <code>bulk_status</code> on <code>${e(site)}/mcp</code> or <code>npx -y @profullstack/pwamart-mcp</code>. Status: <code>GET /api/submit/bulk/&lt;batchId&gt;</code>, <code>?stream=1</code> for live progress.</p>
+  </section>
+</div>`;
+  return layout({
+    title: 'Bulk submit web apps',
+    description: 'Paste a list of domains: every installable web app is validated, scanned, described, screenshotted and listed on pwamart with no review queue.',
+    path: '/submit/bulk',
+    body,
+    stats,
+  });
 }
 
 export function notFoundPage({ stats }) {

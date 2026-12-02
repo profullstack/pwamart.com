@@ -2,7 +2,7 @@
  * pwamart: the app store for web apps, from the terminal.
  * PWAMART_API_KEY and PWAMART_URL override the saved config.
  */
-import { rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -47,6 +47,9 @@ Publish
   pwamart publisher edit <slug> [--logo URL] [--bio T] [--website URL] [--name N]
   pwamart publisher verify <slug>        prove the website (manifest, file, meta or DNS)
   pwamart check <url>                    grade any URL's installability
+  pwamart bulk [file] [--no-follow] [--json]   many domains at once (a file, or a list on stdin): each is
+                                         validated, scanned, described, screenshotted and listed on its own
+  pwamart bulk-status <batchId> [--json] where a bulk submit is: every domain's stage and reason
   pwamart submit <url> --publisher <slug> [--category C]
   pwamart verify <slug>
   pwamart publish <slug>
@@ -137,6 +140,41 @@ export function formatApp({ app, publisher }, server = "https://pwamart.com") {
     `iOS       ${server}/apps/${app.slug}/install.mobileconfig`,
     `Install   pwamart install ${app.slug}`,
   ].join('\n');
+}
+
+/** One domain of a bulk submit: ✓ listed, ✕ rejected or failed (with why), … still going. */
+export function bulkLine(it) {
+  const mark = it.state === 'done' ? '✓' : it.state === 'rejected' || it.state === 'failed' ? '✕' : '…';
+  const tail = it.state === 'done' ? `${it.url}${it.category ? `  (${it.category})` : ''}` : it.state === 'queued' || it.state === 'running' ? `${it.stage ?? 'queued'}` : `${it.stage ?? ''}: ${it.reason ?? it.state}`;
+  return `${mark} ${it.origin.replace(/^https:\/\//, '')}  ${tail}`;
+}
+export const bulkCounts = (s) =>
+  `${s.total} domains: ${s.counts.done} listed, ${s.counts.rejected} rejected, ${s.counts.failed} failed, ${s.counts.queued + s.counts.running} to go${s.finished ? '' : ' (still running)'}`;
+
+async function readStdin() {
+  let text = '';
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
+}
+
+/** Poll a batch until every domain is finished, printing each as it lands. */
+async function followBulk(auth, batchId, { json = false, everyMs = 3000 } = {}) {
+  const printed = new Set();
+  for (;;) {
+    const s = await api.bulkStatus(auth, batchId);
+    for (const it of s.items) {
+      if (['done', 'rejected', 'failed'].includes(it.state) && !printed.has(it.id)) {
+        printed.add(it.id);
+        if (!json) console.log(bulkLine(it));
+      }
+    }
+    if (!json && process.stderr.isTTY) process.stderr.write(`\r${bulkCounts(s)}   `);
+    if (s.finished) {
+      if (!json) console.error(`${process.stderr.isTTY ? '\n' : ''}${bulkCounts(s)}`);
+      return s;
+    }
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
 }
 
 const openUrl = (url) => {
@@ -532,6 +570,28 @@ export async function main(argv = process.argv.slice(2)) {
     case 'invite': {
       const r = await api.createInvite(auth, flags.note ?? '');
       out(r, `✓ ${r.url}\n  works once, for a new account; ${r.quota.left} invites left`);
+      return 0;
+    }
+    case 'bulk': {
+      const text = rest[0] ? await readFile(rest[0], 'utf8') : process.stdin.isTTY ? '' : await readStdin();
+      if (!text.trim()) throw new Error('usage: pwamart bulk <file>   (or pipe a list of domains on stdin)');
+      const r = await api.bulkSubmit(auth, text);
+      const head = `✓ batch ${r.batchId}: ${r.accepted} queued${r.duplicates ? `, ${r.duplicates} duplicates` : ''}${r.truncated ? `, ${r.truncated} over today's limit` : ''}${r.rejected.length ? `, ${r.rejected.length} not domains` : ''}`;
+      if (flags.follow === false) {
+        out(r, `${head}
+  status: pwamart bulk-status ${r.batchId}   (${r.statusUrl})`);
+        return 0;
+      }
+      if (!flags.json) console.error(head);
+      for (const x of r.rejected) if (!flags.json) console.log(`✕ ${x.input}: ${x.reason}`);
+      const s = await followBulk(auth, r.batchId, { json: flags.json });
+      if (flags.json) console.log(JSON.stringify(s, null, 2));
+      return s.counts.failed ? 1 : 0;
+    }
+    case 'bulk-status': {
+      if (!rest[0]) throw new Error('usage: pwamart bulk-status <batchId>');
+      const s = await api.bulkStatus(auth, rest[0]);
+      out(s, [...s.items.map(bulkLine), '', bulkCounts(s)].join('\n'));
       return 0;
     }
     case 'apps': {
