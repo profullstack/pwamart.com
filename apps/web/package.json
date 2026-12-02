@@ -11,6 +11,7 @@
     "@profullstack/affiliates": "0.3.0",
     "@profullstack/ai-providers": "0.1.2",
     "@profullstack/auth-system": "^0.8.3",
+    "@profullstack/coinpay-onboard": "^0.5.1",
     "@profullstack/bulk-submit": "0.1.1",
     "@profullstack/cross-promo": "^0.1.0",
     "@profullstack/footer": "latest",

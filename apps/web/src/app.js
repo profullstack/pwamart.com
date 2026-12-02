@@ -498,7 +498,7 @@ app.post('/webhooks/coinpay', coinpayWebhook);
 
 // OAuth 2.1 for the CLI, TUI and stdio MCP (shared house code: @profullstack/auth-system/oauth2).
 mountOAuth(app);
-// Sign in with CoinPay on the web (shared house code: @profullstack/stack/coinpay).
+// Sign in with CoinPay on the web (@profullstack/coinpay-onboard/oauth: PKCE + nonce + id_token check).
 mountCoinPaySignin(app);
 
 /* --------------------------------------------------------------------- API -- */
