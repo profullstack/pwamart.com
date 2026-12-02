@@ -314,6 +314,7 @@ d('bulk: end to end against Postgres', () => {
   });
 
   test('a bulk listing without a screenshot gets one on a later try', async () => {
+    // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
     await sql`update apps set screenshots = ${sql.json([{ src: 'https://games-fixture.app/m.png' }])} where slug = 'games-fixture'`;
     const png = new Uint8Array(30_000);
     const blank = { capture: async () => ({ errors: ['blank page'] }) };
