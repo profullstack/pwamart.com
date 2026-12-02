@@ -49,7 +49,13 @@ export async function houseOrg(sql = db()) {
     insert into users (email, name) values ('unclaimed@pwamart.com', 'Unclaimed listings')
     on conflict (lower(email)) do update set name = users.name returning id`;
   const existing = await orgs.getOrgBySlug(sql, 'pwamart-unclaimed');
-  const org = existing ?? (await orgs.createOrg(sql, { name: 'Unclaimed listings', slug: 'pwamart-unclaimed', userId: user.id }));
+  // Bulk submit lists several sites at once: on a fresh database two can race to make the org.
+  const org =
+    existing ??
+    (await orgs.createOrg(sql, { name: 'Unclaimed listings', slug: 'pwamart-unclaimed', userId: user.id }).catch(async (err) => {
+      if (err?.code !== '23505') throw err;
+      return orgs.getOrgBySlug(sql, 'pwamart-unclaimed');
+    }));
   houseOrgId = org.id;
   return houseOrgId;
 }
@@ -206,8 +212,16 @@ export async function importProduct(product, { source = 'saasrow', inspectFn = i
  * site says about itself is used when it can be read, the seed's own name and
  * description always win, and the result reports `inspected` and `installable` so
  * the caller knows which listings lack a manifest.
+ *
+ * Bulk submit (bulk.js) lists through here too, with `source: 'bulk'`: the site was
+ * already inspected (`report`, installable), the AI wrote `summary` and the
+ * description, and `screenshots` carries the home page screenshot it took. Either
+ * way the publisher is unclaimed and the real owner claims it with the usual proof.
  */
-export async function staffListing(item, { category, inspectFn = inspect, sql = db(), userId = null } = {}) {
+export async function staffListing(
+  item,
+  { category, inspectFn = inspect, sql = db(), userId = null, source = 'staff', report: given = null, summary = null, screenshots = null, bio = null } = {},
+) {
   let u;
   try {
     u = new URL(String(item.url ?? '').trim());
@@ -218,9 +232,9 @@ export async function staffListing(item, { category, inspectFn = inspect, sql = 
   const name = String(item.name ?? '').trim().slice(0, 80);
   if (!name) return { result: 'skip', detail: 'name is required' };
 
-  let report = null;
+  let report = given;
   let why = null;
-  try {
+  if (!report) try {
     report = await inspectFn(u.href);
   } catch (err) {
     why = String(err.message).slice(0, 200);
@@ -235,12 +249,13 @@ export async function staffListing(item, { category, inspectFn = inspect, sql = 
   const app = report?.app ?? {};
   const description = String(item.description ?? '').trim() || app.description || '';
   const slug = await sql.begin(async (tx) => {
-    let [pub] = await tx`select id from publishers where source = 'staff' and claim_domain = ${host} limit 1`;
+    // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+    let [pub] = await tx`select id from publishers where source = ${source} and claim_domain = ${host} limit 1`;
     if (!pub) {
       [pub] = await tx`
         insert into publishers (org_id, slug, name, website, bio, claimable, claim_domain, source, source_ref)
         values (${orgId}, ${await uniquePublisherSlug(tx, host.split('.')[0] === 'app' ? host.split('.')[1] : host.replace(/\./g, '-'))},
-                ${name}, ${origin}, ${`Listed by pwamart staff. Unclaimed: the owner of ${host} can claim it.`}, true, ${host}, 'staff', ${host})
+                ${name}, ${origin}, ${bio ?? `Listed by pwamart staff. Unclaimed: the owner of ${host} can claim it.`}, true, ${host}, ${source}, ${host})
         returning id`;
     }
     const appSlug = await uniqueAppSlug(tx, name);
@@ -249,7 +264,7 @@ export async function staffListing(item, { category, inspectFn = inspect, sql = 
         publisher_id: pub.id,
         slug: appSlug,
         name,
-        summary: firstSentence(description),
+        summary: summary ? String(summary).slice(0, 160) : firstSentence(description),
         description: description.slice(0, 8000),
         url: report?.url ?? u.href,
         origin,
@@ -258,7 +273,7 @@ export async function staffListing(item, { category, inspectFn = inspect, sql = 
         manifest_id: app.manifestId ?? null,
         manifest: report?.manifest ? sql.json(report.manifest) : null,
         icon_url: app.icon ?? null,
-        screenshots: sql.json(app.screenshots ?? []),
+        screenshots: sql.json(screenshots ?? app.screenshots ?? []),
         theme_color: app.themeColor ?? null,
         background_color: app.backgroundColor ?? null,
         display: app.display ?? null,
@@ -275,7 +290,7 @@ export async function staffListing(item, { category, inspectFn = inspect, sql = 
         checked_at: new Date(),
         published_at: new Date(),
         created_by: userId,
-        source: 'staff',
+        source,
         source_ref: origin,
       })}`;
     return appSlug;

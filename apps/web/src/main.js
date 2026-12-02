@@ -17,6 +17,8 @@ if (configured()) {
   configurePayments({ sql: db(), coinpay: config.coinpay, siteUrl: config.siteUrl, userAgent: COINPAY_UA });
   // Renewal reminders, claim checks, the saasrow import: see daemon.js.
   if (process.env.PWAMART_DAEMON !== 'off') (await import('./daemon.js')).startDaemon();
+  // Bulk submit's worker: domains queued before a deploy carry on without waiting for a request.
+  if (process.env.PWAMART_BULK !== 'off') (await import('./bulk.js')).bulk().start();
 }
 
 // The /advertise figures load in the background so the first visitor is not the one to wait.

@@ -112,6 +112,13 @@ addJob('saasrow-import', 20 * 60_000, async () => {
   console.log(`[daemon] saasrow-import ${JSON.stringify(r)}`);
 });
 
+// Bulk submit screenshots no listing ended up using, after a day (bulk.js).
+addJob('bulk-images', 60 * 60_000, async () => {
+  const { sweepImages } = await import('./bulk.js');
+  const n = await sweepImages();
+  if (n) console.log(`[daemon] bulk-images: removed ${n}`);
+});
+
 /* ------------------------------------------------------------ listing ads -- */
 
 /**

@@ -286,13 +286,14 @@ function checksList(checks) {
 
 async function submit() {
   if (!me.publishers.length) {
-    view.innerHTML = `<div class="page-head"><h1>Submit an app</h1></div>
+    view.innerHTML = `<div class="page-head"><h1>Submit an app</h1><a class="btn" href="/submit/bulk">Bulk submit</a></div>
       <div class="panel"><h3>First, a publisher</h3><p class="muted">Apps are listed under a publisher: your name, studio or company.</p>
       ${publisherForm()}</div>`;
     bindPublisherForm(() => go('/console/submit'));
     return;
   }
-  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Step 1 of 3</div><h1>Submit an app</h1></div></div>
+  // threatcrush-disable-next-line js-unescaped-html-sink  every value in this template goes through esc()
+  view.innerHTML = `<div class="page-head"><div><div class="eyebrow">Step 1 of 3</div><h1>Submit an app</h1></div><a class="btn" href="/submit/bulk" title="Paste many domains: each is checked and listed on its own">Bulk submit</a></div>
     <form class="stack" id="f">
       <label class="f">App URL <small>The page that links your web app manifest, usually your home page.</small>
         <input name="url" type="url" required placeholder="https://your.app" inputmode="url"></label>

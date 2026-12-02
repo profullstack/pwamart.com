@@ -28,6 +28,11 @@ pwamart verify <slug> && pwamart publish <slug>
 pwamart surfaces <slug> --cli https://your.app/install.sh --mcp https://your.app/mcp
 ```
 
+Many at once: `pwamart bulk domains.txt` (or a list on stdin). Each domain is checked for an
+installable web app manifest, scanned, described, screenshotted and listed on its own, under an
+unclaimed publisher its owner can claim; `pwamart bulk-status <batchId>` shows where a batch is.
+50 domains a day without an account, 1,000 signed in. Same thing in a browser: https://pwamart.com/submit/bulk
+
 ## Karma
 
 Upvote, review, comment on and share apps (and publish your own) to earn karma; every 500 is a

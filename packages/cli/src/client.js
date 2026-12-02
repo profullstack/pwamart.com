@@ -120,3 +120,6 @@ export const badge = (auth, slug) => call(auth, `/apps/${encodeURIComponent(slug
 export const badgeForSite = (auth, site) => call(auth, `/badge?${qs({ site })}`);
 export const checkBadge = (auth, slug) => call(auth, `/apps/${encodeURIComponent(slug)}/badge/check`, post());
 export const inspect = (auth, url) => call(auth, '/inspect', post({ url }));
+/** Bulk submit: a list of domains (one string or an array); every one is checked and listed on its own. */
+export const bulkSubmit = (auth, domains) => call(auth, '/submit/bulk', post({ domains }));
+export const bulkStatus = (auth, batchId) => call(auth, `/submit/bulk/${encodeURIComponent(batchId)}`);

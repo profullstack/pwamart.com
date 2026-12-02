@@ -31,6 +31,8 @@ import { PROFILE_ENHANCE_SCRIPT, profileTemplate, profiles } from './user-profil
 import * as credits from './credits.js';
 import * as outreach from './outreach.js';
 import { e as escapeHtml } from './pages.js';
+import { BULK_CAPS, BULK_PAGE, BULK_THEME, bulkWidget, clientIp, indexNowConfig, mountBulk, readImage, whoFor } from './bulk.js';
+import { bulkSubmitPage } from './pages.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PUB = join(here, '..', 'public');
@@ -531,10 +533,12 @@ app.post('/mcp', async (c) => {
     return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, 400);
   }
   const authz = c.req.header('authorization');
+  const realIp = c.req.header('x-real-ip') || clientIp(c.req.raw);
   const call = async (path, init = {}) => {
     const res = await app.request(`/api/v1${path}`, {
       ...init,
-      headers: { ...(init.headers ?? {}), ...(authz ? { authorization: authz } : {}) },
+      // The caller's address rides along, so bulk submit counts an anonymous caller's allowance by it.
+      headers: { ...(init.headers ?? {}), ...(authz ? { authorization: authz } : {}), ...(realIp ? { 'x-real-ip': realIp } : {}) },
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error ? `${body.error} (HTTP ${res.status})` : `HTTP ${res.status}`);
@@ -626,6 +630,39 @@ app.get('/apps/:slug/icon-badge.svg', async (c) => {
   return c.redirect(PWAMART_OPENICON_URL, 302);
 });
 app.get('/publish', (c) => c.redirect('/console/submit', 302));
+app.get('/submit', (c) => c.redirect('/console/submit', 302));
+
+/* ------------------------------------------------------------ bulk submit -- */
+
+// Paste a list of domains; each is validated, scanned, described, screenshotted and
+// listed on its own (bulk.js). The API is /api/submit/bulk (and /api/v1/submit/bulk).
+app.get(BULK_PAGE, async (c) => {
+  const user = configured() ? await member(c) : null;
+  return html(c, bulkSubmitPage({ stats: await stats(), widget: bulkWidget(), theme: BULK_THEME, caps: BULK_CAPS, user }));
+});
+mountBulk(app, {
+  async identify(c) {
+    // nginx sets X-Real-IP to the connecting address; X-Forwarded-For's first hop is the client's to write.
+    const ip = c.req.header('x-real-ip') || clientIp(c.req.raw);
+    const user = configured() ? await currentUser(c).catch(() => null) : null;
+    // A key that does not sign in is refused, rather than counted as anonymous.
+    if (!user && c.req.header('authorization')) return null;
+    return whoFor(user, ip);
+  },
+  worker: process.env.PWAMART_BULK !== 'off',
+});
+// Home page screenshots bulk submit took (bulk_images).
+app.get('/shots/:file', async (c) => {
+  const img = configured() ? await readImage(c.req.param('file')).catch(() => null) : null;
+  if (!img) return c.text('not found', 404);
+  return c.body(img.bytes, 200, { 'content-type': img.mime, 'cache-control': 'public, max-age=86400' });
+});
+// The IndexNow key file (INDEXNOW_KEY from the vault): Bing and Yandex read it to trust our pings.
+app.get('/:keyfile{[A-Za-z0-9-]{8,128}\\.txt}', (c, next) => {
+  const cfg = indexNowConfig();
+  if (!cfg || c.req.param('keyfile') !== `${cfg.key}.txt`) return next();
+  return c.text(cfg.key, 200, { 'cache-control': 'public, max-age=86400' });
+});
 app.get('/install.sh', (c) => c.body(INSTALL_SH, 200, { 'content-type': 'text/x-shellscript' }));
 // Aliases: the same script with its mode preset, so `curl … | sh` is all anyone types.
 const withMode = (mode) => INSTALL_SH.replace(/^#!\/bin\/sh\n/, `#!/bin/sh\nPWAMART_MODE=\${PWAMART_MODE:-${mode}}\n`);
@@ -835,6 +872,14 @@ Reads are public. Writes take \`Authorization: Bearer pm_live_...\` (create one 
 - POST /apps/:slug/badge/check             re-check the homepage for a link back now (owner); verified = ✓ + followed link
 - POST /newsletter/subscribe {email}       double opt-in (public)
 
+## Bulk submit (${config.siteUrl}/submit/bulk)
+Paste domains; each is validated (DNS, HTTPS, not parked, not listed, an installable web app manifest),
+scanned (reputation, adult, noindex), described by AI (c0mpute first), screenshotted and listed with no human
+step, under an unclaimed publisher its owner can claim. Sites without a manifest are rejected with that reason.
+- POST /api/submit/bulk {"domains": "a.app\nb.app"} (or text/plain)  202 {batchId, statusUrl, streamUrl}; also at /api/v1/submit/bulk
+- GET  /api/submit/bulk/:batchId           every domain's stage, pass/fail and reason; ?stream=1 for SSE
+Caps per 24 h: ${BULK_CAPS.anonymous} domains per address anonymously, ${BULK_CAPS.member} with an account (session or pm_live_ key), staff unlimited.
+
 ## Get featured
 $19, paid once in any major coin or PayPal: ${config.siteUrl}/featured. Includes a free ad across the CrawlProof network
 for the same week; reach: ${config.siteUrl}/advertise. Newsletter: ${config.siteUrl}/newsletter
@@ -869,11 +914,12 @@ A homepage that links back earns the listing the ✓ and a followed link (re-che
 ## MCP
 - Hosted: POST ${config.siteUrl}/mcp (JSON-RPC, streamable HTTP)
 - stdio: npx -y @profullstack/pwamart-mcp   (PWAMART_API_KEY for publishing tools)
-Tools: search_apps (surface=cli|api|mcp|desktop, sort=votes), get_app, list_categories, list_collections, get_collection, install_app, submit_app, verify_app, publish_app, get_badge, check_badge, feature_app (credit=true), upvote_app, review_app, comment, list_comments, my_karma, leaderboard
+Tools: search_apps (surface=cli|api|mcp|desktop, sort=votes), get_app, bulk_submit, bulk_status, list_categories, list_collections, get_collection, install_app, submit_app, verify_app, publish_app, get_badge, check_badge, feature_app (credit=true), upvote_app, review_app, comment, list_comments, my_karma, leaderboard
 
 ## CLI + TUI
 - curl -fsSL ${config.siteUrl}/install.sh | sh    (or npm i -g @profullstack/pwamart)
 - pwamart search <q> [--surface cli|api|mcp|desktop] | info <slug> | install <slug> | tui | submit <url> | verify <slug> | publish <slug>
+- pwamart bulk [file] (or a list on stdin) | pwamart bulk-status <batchId>   paste many domains; each is checked and listed on its own
 - pwamart collections [slug]   agentic workflow collections and their one-command installs
 - pwamart badge <slug> [--check] [--light] | pwamart badge --site <homepage>   badge snippets, backlink check
 - pwamart karma | leaderboard [--period week|month|all] | vote <slug> [--remove] | review <slug> --rating 5 --text "…" | comment <slug> "text" [--reply id] | comments <slug> | feature <slug> --credit
