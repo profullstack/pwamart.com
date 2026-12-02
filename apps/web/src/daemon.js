@@ -119,6 +119,13 @@ addJob('bulk-images', 60 * 60_000, async () => {
   if (n) console.log(`[daemon] bulk-images: removed ${n}`);
 });
 
+// Bulk listings without a screenshot yet: another try every 6 hours for two days (bulk.js).
+addJob('bulk-shots', 6 * 60 * 60_000, async () => {
+  const { retryScreenshots } = await import('./bulk.js');
+  const r = await retryScreenshots();
+  if (r.due) console.log(`[daemon] bulk-shots ${JSON.stringify(r)}`);
+});
+
 /* ------------------------------------------------------------ listing ads -- */
 
 /**

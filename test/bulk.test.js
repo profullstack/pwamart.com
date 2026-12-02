@@ -285,6 +285,8 @@ d('bulk: end to end against Postgres', () => {
     expect(pageRes.status).toBe(200);
     const html = await pageRes.text();
     expect(html).toContain('class="bulk-submit');
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toContain('<h2 class="bs-title">Paste your list</h2>');
     expect(html).toContain('/api/submit/bulk');
     expect(html).toContain('50 domains a day');
     expect(html).not.toContain('—');
@@ -309,6 +311,20 @@ d('bulk: end to end against Postgres', () => {
     expect(await bulkMod.sweepImages({ sql })).toBe(1);
     const left = await sql`select id from bulk_images`;
     expect(left.map((x) => x.id)).toContain(bulkMod.imageId('https://notes-fixture.app'));
+  });
+
+  test('a bulk listing without a screenshot gets one on a later try', async () => {
+    // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+    await sql`update apps set screenshots = ${sql.json([{ src: 'https://games-fixture.app/m.png' }])} where slug = 'games-fixture'`;
+    const png = new Uint8Array(30_000);
+    const blank = { capture: async () => ({ errors: ['blank page'] }) };
+    expect(await bulkMod.retryScreenshots({ sql, shooter: blank })).toEqual({ due: 1, taken: 0 });
+    const real = { capture: async () => ({ desktop: { bytes: png, mime: 'image/png', width: 1280, height: 900, via: 'fake' }, errors: [] }) };
+    expect(await bulkMod.retryScreenshots({ sql, shooter: real })).toEqual({ due: 1, taken: 1 });
+    const [g] = await sql`select screenshots from apps where slug = 'games-fixture'`;
+    expect(g.screenshots[0].src).toBe(`${SITE}/shots/${bulkMod.imageId('https://games-fixture.app')}.png`);
+    expect(g.screenshots[1].src).toBe('https://games-fixture.app/m.png');
+    expect(await bulkMod.retryScreenshots({ sql, shooter: real })).toEqual({ due: 0, taken: 0 });
   });
 
   test('MCP bulk_submit and bulk_status', async () => {

@@ -271,17 +271,19 @@ export { clientIp, Rejection };
 export const BULK_THEME = `
 .bulk-submit{--bs-accent:var(--orange);--bs-pass:var(--green);--bs-fail:#b3261e;--bs-flag:var(--warn);--bs-bg:var(--card);--bs-fg:var(--ink);--bs-muted:var(--muted);--bs-border:var(--line);--bs-radius:var(--radius);--bs-font:var(--sans);--bs-mono:var(--mono);max-width:none}
 .bulk-submit button{color:#fff}
+.bulk-submit .bs-title{font:600 22px/1.2 var(--sans);margin:0 0 8px;letter-spacing:0}
 `;
 
 export function bulkWidget() {
+  // The page has its own h1; the widget's heading becomes a section heading.
   return renderWidget({
     action: BULK_BASE,
-    title: 'Submit web apps in bulk',
+    title: 'Paste your list',
     intro:
       'Paste one domain or a thousand: one per line, or separated by commas or spaces (CSV, JSON and OPML work too). Each one is validated (DNS, HTTPS, not parked, not already listed, has an installable web app manifest), scanned (reputation, adult, noindex), read and described, screenshotted and listed on its own. Nothing waits for a person, and every pass or fail says why.',
     placeholder: 'yourapp.com\nhttps://another.app\nthird.dev',
     button: 'Validate, scan and list',
-  });
+  }).replace(/<h1>([\s\S]*?)<\/h1>/, '<h2 class="bs-title">$1</h2>');
 }
 
 /* --------------------------------------------------------------- images -- */
@@ -302,4 +304,31 @@ export async function sweepImages({ sql = db(), olderThan = '1 day' } = {}) {
       and not exists (select 1 from apps a where a.screenshots::text like '%/shots/' || b.id || '.%')
     returning b.id`;
   return gone.length;
+}
+
+/**
+ * A bulk listing whose screenshot failed (a blank page, the relay busy) gets
+ * another try every few hours for its first two days: the picture goes first in
+ * its screenshots once one is taken. Nothing waits for a person.
+ */
+export async function retryScreenshots({ sql = db(), shooter = nonBlankScreenshots(), max = 5, withinDays = 2 } = {}) {
+  const adapter = bulkAdapter({ sql });
+  // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+  const due = await sql`
+    select id, url, origin, screenshots from apps
+    where source = 'bulk' and status = 'published' and published_at > now() - make_interval(days => ${withinDays})
+      and screenshots::text not like '%/shots/%'
+    order by published_at limit ${max}`;
+  let taken = 0;
+  for (const a of due) {
+    const r = await shooter.capture(a.url).catch(() => ({}));
+    if (!r.desktop) continue;
+    const src = await adapter.saveImage({ origin: a.origin, kind: 'screenshot', ...r.desktop });
+    if (!src) continue;
+    const shots = [{ src, sizes: `${r.desktop.width}x${r.desktop.height}`, label: 'Home page', form: 'wide' }, ...(a.screenshots ?? [])].slice(0, 8);
+    // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+    await sql`update apps set screenshots = ${sql.json(shots)}, updated_at = now() where id = ${a.id}`;
+    taken++;
+  }
+  return { due: due.length, taken };
 }
