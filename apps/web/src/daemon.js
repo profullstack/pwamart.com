@@ -310,6 +310,26 @@ addJob('featured-ads', 2 * 60_000, () => syncFeaturedAds());
 // A queued issue goes out 50 subscribers a minute, each delivery claimed before it is sent.
 addJob('newsletter-send', 60_000, () => sendBatch());
 
+// The top 10 weekly digest replaces separate outreach mail to active accounts and owners.
+addJob('weekly-digest-subscribers', 6 * 60 * 60_000, async () => {
+  if (process.env.WEEKLY_DIGEST !== 'on') return;
+  const { syncSubscribers } = await import('./weekly-digest.js');
+  const added = await syncSubscribers();
+  if (added) console.log(`[daemon] weekly-digest subscribed ${added} new address(es)`);
+});
+addJob('weekly-digest', 10 * 60_000, async () => {
+  if (process.env.WEEKLY_DIGEST !== 'on') return;
+  const { runWeeklyDigest } = await import('./weekly-digest.js');
+  const result = await runWeeklyDigest();
+  if (result.sent || result.failed) console.log(`[daemon] weekly-digest ${JSON.stringify(result)}`);
+});
+addJob('weekly-digest-bounces', 24 * 60 * 60_000, async () => {
+  if (process.env.WEEKLY_DIGEST !== 'on') return;
+  const { sweepWeeklyDigestBounces } = await import('./weekly-digest.js');
+  const result = await sweepWeeklyDigestBounces();
+  if (result.checked || result.suppressed) console.log(`[daemon] weekly-digest-bounces ${JSON.stringify(result)}`);
+});
+
 /* -------------------------------------------------------------- outreach -- */
 
 // The weekly digest (outreach.js): claim reminders to unclaimed publishers, and badge /

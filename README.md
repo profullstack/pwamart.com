@@ -77,6 +77,10 @@ DATABASE_URL=postgres://... bun run dev     # http://localhost:3000
 DATABASE_URL=postgres://... bun test        # unit + end to end (skips e2e without a DB)
 ```
 
+The top 10 weekly listing digest is staged behind `WEEKLY_DIGEST=on`. After a deploy,
+send the preview with `bun bin/send-weekly-digest-test.mjs`, verify it in the inbox
+including the RFC 8058 headers, then enable the flag in the pwamart production vault.
+
 Deploys: every push to `master` ships to dev2 (`deploy-dev2.yml`). Secrets live in the
 logicsrc vault `pwamart--prod`. Releases: bump `version` in `packages/cli` and `packages/mcp`
 and merge; `release.yml` publishes both to npm, tags, and attaches desktop installers.
