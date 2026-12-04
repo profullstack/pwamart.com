@@ -137,7 +137,7 @@ export async function subscribe(email, { source = 'site' } = {}) {
     await send({
       to: address,
       subject: 'Confirm your pwamart newsletter subscription',
-      text: `Tap to get the pwamart newsletter: new and featured web apps, about once a week.\n\n${confirmUrl(row.token)}\n\nIf you did not ask for it, ignore this email and nothing happens.`,
+      text: `Tap to get the pwamart newsletter: new and featured web apps, including new browser games, about once a week.\n\n${confirmUrl(row.token)}\n\nIf you did not ask for it, ignore this email and nothing happens.`,
     }).catch((err) => console.error(`[newsletter] confirm mail to ${address}: ${err.message}`));
   }
   return { ok: true };
@@ -186,20 +186,26 @@ export async function draftIssue({ userId, subject, intro } = {}) {
     const fresh = await tx`select slug, name, summary from apps
                            where status = 'published' and category <> 'adult' and published_at > ${since}
                              and not (id = any(${owed.map((a) => a.id)}::uuid[]))
+                             and category <> 'games'
                            order by installs desc, published_at desc limit 12`;
+    const games = await tx`select slug, name, summary from apps
+                           where status = 'published' and category = 'games' and published_at > ${since}
+                             and not (id = any(${owed.map((a) => a.id)}::uuid[]))
+                           order by published_at desc, installs desc limit 12`;
     const lines = [
       intro ? `${String(intro).trim()}\n` : 'New and featured web apps on pwamart this week. Every one installs from the browser: no app store, no review queue.\n',
     ];
     if (owed.length) lines.push('FEATURED\n', ...owed.map(appLine));
     if (fresh.length) lines.push('NEW THIS WEEK\n', ...fresh.map(appLine));
+    if (games.length) lines.push('NEW BROWSER GAMES THIS WEEK\n', ...games.map(appLine));
     lines.push(`Get your app featured here and on the pwamart home page for $${FEATURED.priceCents / 100}: ${config.siteUrl}/featured\n`);
     const [issue] = await tx`insert into newsletter_issues (subject, body, created_by)
-                             values (${String(subject ?? `pwamart: ${owed[0]?.name ?? 'new web apps'} and more`).slice(0, 200)}, ${lines.join('\n')}, ${userId ?? null})
+                             values (${String(subject ?? `pwamart: ${games.length ? `${games.length} new browser games` : owed[0]?.name ?? 'new web apps'} and more`).slice(0, 200)}, ${lines.join('\n')}, ${userId ?? null})
                              returning *`;
     if (owed.length) await tx`update featured_slots set issue_id = ${issue.id} where payment_id = any(${owed.map((a) => a.payment_id)}::uuid[])`;
     // Older slots for the same apps are covered by this issue too.
     if (owed.length) await tx`update featured_slots set issue_id = ${issue.id} where issue_id is null and app_id = any(${owed.map((a) => a.id)}::uuid[])`;
-    return { ...issue, featured: owed.map((a) => a.slug), fresh: fresh.map((a) => a.slug) };
+    return { ...issue, featured: owed.map((a) => a.slug), fresh: fresh.map((a) => a.slug), games: games.map((a) => a.slug) };
   });
 }
 
