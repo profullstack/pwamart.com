@@ -1311,11 +1311,13 @@ d('get featured for $19 + the newsletter', () => {
 
     // Staff only.
     expect((await call('POST', '/admin/newsletter/issues', {})).status).toBe(404);
-    await db()`update apps set category = 'games' where slug = ${slug}`;
-    const [publisher] = await db()`select publisher_id from apps where slug = ${slug}`;
+    await db().unsafe('update apps set category = $1 where slug = $2', ['games', slug]);
+    const [publisher] = await db().unsafe('select publisher_id from apps where slug = $1', [slug]);
     const gameSlug = 'games-digest-fixture';
-    await db()`insert into apps (publisher_id, slug, name, url, origin, category, status, published_at, verify_token)
-              values (${publisher.publisher_id}, ${gameSlug}, 'Game Digest Fixture', ${`${base}/games-digest/`}, ${base}, 'games', 'published', now(), 'games-digest-fixture-token')`;
+    await db().unsafe(
+      'insert into apps (publisher_id, slug, name, url, origin, category, status, published_at, verify_token) values ($1, $2, $3, $4, $5, $6, $7, now(), $8)',
+      [publisher.publisher_id, gameSlug, 'Game Digest Fixture', `${base}/games-digest/`, base, 'games', 'published', 'games-digest-fixture-token'],
+    );
     const draft = await staff('POST', '/admin/newsletter/issues', { subject: 'pwamart this week' });
     expect(draft.status).toBe(201);
     expect(draft.body.issue.featured).toEqual([slug]);
