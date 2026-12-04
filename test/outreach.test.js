@@ -154,8 +154,8 @@ d('outreach end to end', () => {
 
   afterAll(async () => {
     if (!sql) return;
-    if (digestIssueKey) await sql`delete from weekly_digest_issues where issue_key = ${digestIssueKey}`;
-    await sql`delete from weekly_digest_subscribers where lower(email) in (${claimant}, ${ownerEmail})`;
+    if (digestIssueKey) await sql.unsafe('delete from weekly_digest_issues where issue_key = $1', [digestIssueKey]);
+    await sql.unsafe('delete from weekly_digest_subscribers where lower(email) in (lower($1), lower($2))', [claimant, ownerEmail]);
     await sql`delete from publishers where slug in (${`acme-${run}`}, ${`own-${run}`})`;
     await sql`delete from users where email in (${ownerEmail}, ${`house-${run}@acme.test`})`;
     await sql`delete from outreach_sends where email in (${claimant}, ${ownerEmail})`;

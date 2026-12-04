@@ -173,7 +173,7 @@ async function ensureIssue(sql, now) {
     values (${key}, ${window.since}, ${window.until})
     on conflict (issue_key) do nothing
   `;
-  let [issue] = await sql`select * from weekly_digest_issues where issue_key = ${key}`;
+  let [issue] = await sql.unsafe('select * from weekly_digest_issues where issue_key = $1', [key]);
   if (!issue.listings || !asRows(issue.listings).length) {
     const signals = await allListingSignals(sql, issue.since_at, issue.until_at);
     const top = rankListings(signals.filter((row) => row.status === 'published'), { limit: LISTING_LIMIT });
@@ -184,7 +184,7 @@ async function ensureIssue(sql, now) {
       where issue_key = ${key} and status = 'open'
       returning *
     `;
-    if (!issue) [issue] = await sql`select * from weekly_digest_issues where issue_key = ${key}`;
+    if (!issue) [issue] = await sql.unsafe('select * from weekly_digest_issues where issue_key = $1', [key]);
   }
   return { issue, top: asRows(issue.listings) };
 }
@@ -219,7 +219,7 @@ export async function runWeeklyDigest({ sql = db(), now = new Date(), batch = BA
     limit ${Math.min(Math.max(Number(batch) || BATCH, 1), 200)}
   `;
   if (!due.length) {
-    await sql`update weekly_digest_issues set status = 'sent', sent_at = coalesce(sent_at, now()) where issue_key = ${issue.issue_key}`;
+    await sql.unsafe("update weekly_digest_issues set status = 'sent', sent_at = coalesce(sent_at, now()) where issue_key = $1", [issue.issue_key]);
     return { sent: 0, failed: 0, waiting: false };
   }
 
@@ -288,7 +288,7 @@ export async function runWeeklyDigest({ sql = db(), now = new Date(), batch = BA
       )
   `;
   if (!remaining) {
-    await sql`update weekly_digest_issues set status = 'sent', sent_at = coalesce(sent_at, now()) where issue_key = ${issue.issue_key}`;
+    await sql.unsafe("update weekly_digest_issues set status = 'sent', sent_at = coalesce(sent_at, now()) where issue_key = $1", [issue.issue_key]);
   }
   return { sent, failed, waiting: false, remaining };
 }
@@ -311,7 +311,7 @@ export async function sweepWeeklyDigestBounces({ sql = db(), apiKey = config.mai
     if (!event) continue;
     checked++;
     if (isSuppressingEvent(event)) {
-      await sql`update weekly_digest_subscribers set status = 'suppressed', updated_at = now() where id = ${delivery.subscriber_id}`;
+      await sql.unsafe("update weekly_digest_subscribers set status = 'suppressed', updated_at = now() where id = $1", [delivery.subscriber_id]);
       suppressed++;
     }
     await sql`
@@ -324,7 +324,7 @@ export async function sweepWeeklyDigestBounces({ sql = db(), apiKey = config.mai
 
 export async function subscriberByToken(token, sql = db()) {
   if (!token) return null;
-  const [row] = await sql`select email, status from weekly_digest_subscribers where token = ${String(token)}`;
+  const [row] = await sql.unsafe('select email, status from weekly_digest_subscribers where token = $1', [String(token)]);
   return row ?? null;
 }
 

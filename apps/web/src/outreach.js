@@ -296,7 +296,7 @@ export async function unsubscribe(token, sql = db()) {
   if (!token) return null;
   const [row] = await sql`
     update outreach_recipients set opted_out_at = coalesce(opted_out_at, now()) where token = ${String(token)} returning email`;
-  if (row) await sql`update weekly_digest_subscribers set status = 'unsubscribed', updated_at = now() where lower(email) = lower(${row.email})`;
+  if (row) await sql.unsafe("update weekly_digest_subscribers set status = 'unsubscribed', updated_at = now() where lower(email) = lower($1)", [row.email]);
   return row ?? null;
 }
 

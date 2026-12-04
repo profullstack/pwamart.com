@@ -153,8 +153,8 @@ export async function unsubscribe(t) {
   const [row] = await db()`update newsletter_subscribers set unsubscribed_at = coalesce(unsubscribed_at, now())
                            where token = ${String(t ?? '')} returning email`;
   if (row) {
-    await db()`update weekly_digest_subscribers set status = 'unsubscribed', updated_at = now() where lower(email) = lower(${row.email})`;
-    await db()`update outreach_recipients set opted_out_at = coalesce(opted_out_at, now()) where lower(email) = lower(${row.email})`;
+    await db().unsafe("update weekly_digest_subscribers set status = 'unsubscribed', updated_at = now() where lower(email) = lower($1)", [row.email]);
+    await db().unsafe('update outreach_recipients set opted_out_at = coalesce(opted_out_at, now()) where lower(email) = lower($1)', [row.email]);
   }
   return row ?? null;
 }
