@@ -13,7 +13,7 @@ import { PUBLISHER_FILTERS, PUBLISHER_SORTS, categoryCounts, featureCounts, feat
 import { ADULT, ADULT_NOTICE, ADULT_SIGNIN, CATEGORIES, config } from './config.js';
 import { handleRpc } from '@profullstack/pwamart-mcp/core';
 import { buildProfile } from './mobileconfig.js';
-import { advertisePage, appPage, invitePage, leaderboardPage, leaderboardProfilePage, collectionPage, collectionsPage, layout, releasesPage, browsePage, developersPage, featuredPage, homePage, publishersPage, newsletterPage, notFoundPage, pricingPage, publisherPage } from './pages.js';
+import { advertisePage, appPage, invitePage, leaderboardPage, leaderboardProfilePage, collectionPage, collectionsPage, layout, releasesPage, browsePage, developersPage, featuredPage, homePage, publishersPage, newsletterPage, notFoundPage, pricingPage, publisherPage, gamesDirectoryPage } from './pages.js';
 import { rss } from './releases.js';
 import { COLLECTIONS, SECTIONS, allCollections, collectionApps, getCollection, installScript, mcpConfig, pick, summarize } from './collections.js';
 import { surfaceKey } from './surfaces.js';
@@ -177,6 +177,17 @@ app.get('/', async (c) => {
   const top5 = await karma.topKarma({ limit: 5 }).catch(() => null);
   const workflows = collections.filter((x) => x.section === 'workflows');
   return html(c, homePage({ featured: featured.apps, top: top.apps, fresh: fresh.apps, counts, features, surfaces, collections: workflows, stats: s, karma: top5, adult: Boolean(user) }));
+});
+
+app.get('/games/', (c) => c.redirect('/games', 308));
+app.get('/games', async (c) => {
+  const [list, featured, counts, s] = await Promise.all([
+    listApps({ category: 'games', sort: 'new', limit: 24 }),
+    listApps({ category: 'games', featured: true, limit: 4 }),
+    categoryCounts(),
+    stats(),
+  ]);
+  return html(c, gamesDirectoryPage({ stats: s, apps: list.apps, featured: featured.apps, count: counts.games ?? 0, priceCents: newsletter.FEATURED.priceCents }));
 });
 
 app.get('/apps', async (c) => {
@@ -810,6 +821,7 @@ app.get('/sitemap.xml', async (c) => {
     u('/advertise'),
     u('/publishers'),
     u('/leaderboard'),
+    u('/games'),
     u('/newsletter'),
     u('/privacy'),
     u('/terms'),
@@ -831,6 +843,8 @@ app.get('/llms.txt', (c) =>
 > The app store for Progressive Web Apps. Lists installable web apps and installs
 > them on iPhone, Android, macOS, Windows and Linux from a browser, the CLI, the
 > TUI, the desktop app, TronBrowser or an AI agent. Installing is free.
+
+Games directory: ${config.siteUrl}/games. Play the daily Pit World trivia round or browse developer-submitted games.
 
 Publisher plans: Free (1 publisher, 10 apps), Pro $10/year (10 publishers, 100 apps),
 Unlimited $199/year (unlimited publishers and apps, shared orgs, teams, projects).

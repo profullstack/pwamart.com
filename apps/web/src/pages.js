@@ -64,7 +64,7 @@ ${noindex ? `<meta name="robots" content="${noindex === 'adult' ? 'noindex, nofo
 <link rel="alternate" type="application/rss+xml" title="pwamart: app updates" href="/releases.xml">
 <script data-site="${e(config.crawlproof.site)}" src="https://crawlproof.com/stats.js" async></script>
 <!-- WebMCP (@profullstack/webmcp): site tools, the /mcp catalog tools and the search/newsletter forms for the AI agent in the visitor's browser. -->
-<script type="module" data-webmcp src="https://cdn.jsdelivr.net/npm/@profullstack/webmcp@0/src/embed.js" data-mcp="/mcp" data-search-api="/api/v1/apps?q={query}&amp;limit={limit}" data-search="/apps?q={query}" data-pages='{"apps":"/apps","publishers":"/publishers","newsletter":"/newsletter"}'></script>
+<script type="module" data-webmcp src="https://cdn.jsdelivr.net/npm/@profullstack/webmcp@0/src/embed.js" data-mcp="/mcp" data-search-api="/api/v1/apps?q={query}&amp;limit={limit}" data-search="/apps?q={query}" data-pages='{"apps":"/apps","games":"/games","publishers":"/publishers","newsletter":"/newsletter"}'></script>
 ${head}
 </head>
 <body>
@@ -73,6 +73,7 @@ ${head}
   <form class="search" action="/apps" role="search" toolname="search_apps_page" tooldescription="Search the pwamart web app store and show the results page" toolautosubmit>${SEARCH_ICON}<input name="q" type="search" placeholder="Search web apps" aria-label="Search web apps" autocomplete="off"></form>
   <nav class="nav">
     <a href="/apps">Browse</a>
+    <a href="/games">Games</a>
     <a href="/collections">Collections</a>
     <a href="/publishers">Publishers</a>
     <a href="/leaderboard">Leaderboard</a>
@@ -477,6 +478,53 @@ export function browsePage({ q, category, sort, list, counts, offset, limit, sta
   </div>
 </div>`;
   return layout({ title, path: category === ADULT ? `/apps?category=${ADULT}` : feature ? `/apps?feature=${feature}` : surface ? `/apps?surface=${surface}` : '/apps', body, stats, noindex: category === ADULT ? 'adult' : Boolean(q) });
+}
+
+/** The games directory: our original daily game leads, followed by published developer PWAs. */
+export function gamesDirectoryPage({ stats, apps = [], featured = [], count = 0, priceCents = 0 } = {}) {
+  const price = priceCents ? `$${(priceCents / 100).toFixed(priceCents % 100 ? 2 : 0)}` : null;
+  const body = `<div class="wrap">
+  <section class="games-hero">
+    <div>
+      <div class="eyebrow">pwamart · Games</div>
+      <h1>Good games, <em>one tap away.</em></h1>
+      <p class="lede">A hand-picked directory of browser games that install as PWAs. Play the original daily trivia round from pit.world, then find new games from independent developers.</p>
+      <div class="hero-actions"><a class="btn primary lg" href="https://pit.world/games/">Play today's daily round</a><a class="btn lg" href="/console/submit">Submit a PWA game</a></div>
+      <p class="muted">${e(count)} published games · Free to browse · No prize pots or crypto payouts</p>
+    </div>
+    <article class="games-own card">
+      <div class="games-own-art" aria-hidden="true"><span>10</span><i>daily questions</i><b>✳</b></div>
+      <div class="eyebrow">Original · Daily trivia</div>
+      <h2>Pit World Daily Games</h2>
+      <p>A fresh, short round about the open web, browsers and curious facts, with a daily leaderboard.</p>
+      <a class="text-link" href="https://pit.world/games/">Play the round <span aria-hidden="true">↗</span></a>
+    </article>
+  </section>
+
+  <p class="games-premium"><span class="eyebrow">Optional publisher spotlight</span> The existing pwamart featured listing is ${price ?? 'available at current pricing'}; <a href="/featured">see the current terms</a>. No new game-specific price is set here.</p>
+
+  ${featured.length ? `<section class="block"><div class="block-head"><div><div class="eyebrow">Independent developers</div><h2>Featured games</h2></div><a href="/featured">Current featured options${price ? ` · ${price}` : ''} →</a></div>${grid(featured)}</section>` : ''}
+  <section class="block" id="directory"><div class="block-head"><div><div class="eyebrow">The directory</div><h2>Browser games</h2></div><a href="/apps?category=games">All game listings →</a></div>
+    <p class="muted">Every card below is a game submitted by its developer and published on pwamart.</p>
+    ${grid(apps, 'No developer games are listed yet. Submit an installable PWA game and it can appear here.')}
+  </section>
+  <section class="games-digest block" id="game-digest">
+    <div><div class="eyebrow">A weekly note, only if you ask</div><h2>New games in your inbox.</h2><p>Join the waitlist for a short weekly digest of newly published browser games. Confirm your email first; unsubscribe from any issue in one click.</p></div>
+    <form method="post" action="/newsletter" class="games-digest-form" toolname="join_games_waitlist" tooldescription="Join the opt-in weekly waitlist for newly published PWA games">
+      <input type="hidden" name="source" value="games-directory"><label for="games-digest-email">Email address</label>
+      <div class="field-group"><input id="games-digest-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><button class="btn primary" type="submit">Join the waitlist</button></div>
+      <small>One weekly pwamart digest at most. No separate daily mail from this form.</small>
+    </form>
+  </section>
+  <section class="games-submit block"><div><div class="eyebrow">For developers</div><h2>Got a game that installs?</h2><p>Submit its PWA URL in the console and choose Games. Published listings join this directory and the weekly new-games digest.</p></div><a class="btn" href="/console/submit">List your game free</a></section>
+</div>`;
+  return layout({
+    title: 'Browser Games Directory',
+    description: 'Discover installable PWA browser games, play Pit World Daily Games, and join the opt-in weekly digest of new games.',
+    path: '/games',
+    body,
+    stats,
+  });
 }
 
 /* ------------------------------------------------------------ details -- */
@@ -1067,13 +1115,13 @@ export function newsletterPage({ stats, notice = null, tone = '' }) {
   <section class="block" style="padding-top:48px">
     <div class="eyebrow">Newsletter</div>
     <h1 style="margin:10px 0 14px">New and featured web apps, about once a week.</h1>
-    <p class="lede">Apps you install from the browser: no app store, no review queue. One email a week at most, and one tap to leave.</p>
+    <p class="lede">Apps you install from the browser, including new games. One email a week at most, and one tap to leave.</p>
     ${notice ? `<p role="status" style="font-weight:600;margin-top:18px;${tone === 'bad' ? 'color:#c0392b' : ''}">${e(notice)}</p>` : ''}
     ${subscribeForm('newsletter')}
   </section>
   <section class="block"><p class="muted">Publishers: <a href="/featured">get your app into the next issue and onto the home page for $19 →</a></p></section>
 </div>`;
-  return layout({ title: 'Newsletter', description: 'The pwamart newsletter: new and featured Progressive Web Apps, about once a week.', path: '/newsletter', body, stats });
+  return layout({ title: 'Newsletter', description: 'The pwamart newsletter: new apps and browser games, about once a week.', path: '/newsletter', body, stats });
 }
 
 /* ------------------------------------------------------------- network -- */

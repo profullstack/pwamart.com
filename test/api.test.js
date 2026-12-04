@@ -1311,10 +1311,14 @@ d('get featured for $19 + the newsletter', () => {
 
     // Staff only.
     expect((await call('POST', '/admin/newsletter/issues', {})).status).toBe(404);
+    await db()`update apps set category = 'games' where slug = ${slug}`;
     const draft = await staff('POST', '/admin/newsletter/issues', { subject: 'pwamart this week' });
     expect(draft.status).toBe(201);
     expect(draft.body.issue.featured).toEqual([slug]);
+    expect(draft.body.issue.body).toContain('NEW BROWSER GAMES THIS WEEK');
+    expect(draft.body.issue.body).toContain(`/apps/${slug}`);
     expect(draft.body.issue.body.indexOf(`/apps/${slug}`)).toBeLessThan(draft.body.issue.body.indexOf('NEW THIS WEEK') === -1 ? Infinity : draft.body.issue.body.indexOf('NEW THIS WEEK'));
+    await db()`update apps set category = 'productivity' where slug = ${slug}`;
     expect((await call('GET', `/apps/${slug}/featured`)).body.newsletter_owed).toBe(false);
     // The next draft does not repeat a slot this one claimed.
     const second = await staff('POST', '/admin/newsletter/issues', {});
@@ -1351,6 +1355,12 @@ d('get featured for $19 + the newsletter', () => {
     expect(notes).toContain('★ Featured');
     const llms = await (await app.request('/llms.txt')).text();
     expect(llms).toContain('/apps/:slug/feature');
+    const games = await (await app.request('/games')).text();
+    expect(games).toContain('Pit World Daily Games');
+    expect(games).toContain('name="source" value="games-directory"');
+    expect(games).toContain('weekly digest of newly published browser games');
+    const sitemap = await (await app.request('/sitemap.xml')).text();
+    expect(sitemap).toContain(`${process.env.SITE_URL}/games`);
   });
 
   test('MCP: feature_app and subscribe_newsletter', async () => {
