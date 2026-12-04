@@ -1312,11 +1312,16 @@ d('get featured for $19 + the newsletter', () => {
     // Staff only.
     expect((await call('POST', '/admin/newsletter/issues', {})).status).toBe(404);
     await db()`update apps set category = 'games' where slug = ${slug}`;
+    const [publisher] = await db()`select publisher_id from apps where slug = ${slug}`;
+    const gameSlug = 'games-digest-fixture';
+    await db()`insert into apps (publisher_id, slug, name, url, origin, category, status, published_at, verify_token)
+              values (${publisher.publisher_id}, ${gameSlug}, 'Game Digest Fixture', ${`${base}/games-digest/`}, ${base}, 'games', 'published', now(), 'games-digest-fixture-token')`;
     const draft = await staff('POST', '/admin/newsletter/issues', { subject: 'pwamart this week' });
     expect(draft.status).toBe(201);
     expect(draft.body.issue.featured).toEqual([slug]);
     expect(draft.body.issue.body).toContain('NEW BROWSER GAMES THIS WEEK');
-    expect(draft.body.issue.body).toContain(`/apps/${slug}`);
+    expect(draft.body.issue.body).toContain(`/apps/${gameSlug}`);
+    expect(draft.body.issue.games).toEqual([gameSlug]);
     expect(draft.body.issue.body.indexOf(`/apps/${slug}`)).toBeLessThan(draft.body.issue.body.indexOf('NEW THIS WEEK') === -1 ? Infinity : draft.body.issue.body.indexOf('NEW THIS WEEK'));
     await db()`update apps set category = 'productivity' where slug = ${slug}`;
     expect((await call('GET', `/apps/${slug}/featured`)).body.newsletter_owed).toBe(false);
