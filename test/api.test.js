@@ -1325,7 +1325,7 @@ d('get featured for $19 + the newsletter', () => {
     expect(draft.body.issue.body).toContain(`/apps/${gameSlug}`);
     expect(draft.body.issue.games).toEqual([gameSlug]);
     expect(draft.body.issue.body.indexOf(`/apps/${slug}`)).toBeLessThan(draft.body.issue.body.indexOf('NEW THIS WEEK') === -1 ? Infinity : draft.body.issue.body.indexOf('NEW THIS WEEK'));
-    await db()`update apps set category = 'productivity' where slug = ${slug}`;
+    await db().unsafe('update apps set category = $1 where slug = $2', ['productivity', slug]);
     expect((await call('GET', `/apps/${slug}/featured`)).body.newsletter_owed).toBe(false);
     // The next draft does not repeat a slot this one claimed.
     const second = await staff('POST', '/admin/newsletter/issues', {});
