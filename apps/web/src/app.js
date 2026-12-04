@@ -23,6 +23,7 @@ import { privacyPage, termsPage } from './legal.js';
 import { appBadgeRow, appBySite, badgeSvg, listBadgeSvg, PWAMART_OPENICON_URL, theme as badgeTheme } from './badge.js';
 import { networkStats } from './crawlproof.js';
 import * as newsletter from './newsletter.js';
+import * as weeklyDigest from './weekly-digest.js';
 import * as karma from './karma.js';
 import { commentsFor } from './community.js';
 import { leaderboard as leaderboardMiddleware } from '@profullstack/leaderboard/hono';
@@ -762,6 +763,45 @@ app.get('/outreach/unsubscribe', async (c) => {
 app.post('/outreach/unsubscribe', async (c) => {
   const r = await outreach.unsubscribe(c.req.query('t') ?? '');
   return r ? notice(c, 'You are unsubscribed.', `${escapeHtml(r.email)} gets no more pwamart reminders.`) : notice(c, 'That link is not valid.', 'Nothing was changed.', 404);
+});
+
+// RFC 8058 target: GET is safe for link scanners; POST opts out immediately.
+app.get('/digest/unsubscribe', async (c) => {
+  const token = c.req.query('t') ?? '';
+  const row = await weeklyDigest.subscriberByToken(token);
+  if (!row) return notice(c, 'That link is not valid.', 'Nothing was changed.', 404);
+  if (row.status !== 'subscribed') return notice(c, 'You are unsubscribed.', 'No more pwamart weekly digest will be sent to this address.');
+  return notice(
+    c,
+    'Stop the pwamart weekly digest?',
+    `<form method="post" action="/digest/unsubscribe?t=${encodeURIComponent(token)}" style="margin:18px 0"><button class="btn primary" type="submit">Unsubscribe</button></form><p class="muted">This will stop the weekly digest and pwamart listing reminders.`,
+  );
+});
+app.post('/digest/unsubscribe', async (c) => {
+  const row = await weeklyDigest.setWeeklyDigestPreference(c.req.query('t') ?? '', false);
+  return row
+    ? notice(c, 'You are unsubscribed.', 'No more pwamart weekly digest or listing reminders will be sent to this address.')
+    : notice(c, 'That link is not valid.', 'Nothing was changed.', 404);
+});
+
+app.get('/digest/preferences', async (c) => {
+  const token = c.req.query('t') ?? '';
+  const row = await weeklyDigest.subscriberByToken(token);
+  if (!row) return notice(c, 'That link is not valid.', 'Nothing was changed.', 404);
+  const enabled = row.status === 'subscribed';
+  return notice(
+    c,
+    'Email preferences',
+    `<p>${escapeHtml(row.email)} is ${enabled ? 'subscribed to' : 'not subscribed to'} the pwamart weekly digest.</p><form method="post" action="/digest/preferences?t=${encodeURIComponent(token)}" style="margin:18px 0"><input type="hidden" name="enabled" value="${enabled ? 'false' : 'true'}"><button class="btn primary" type="submit">${enabled ? 'Turn off weekly digest' : 'Subscribe to weekly digest'}</button></form>`,
+  );
+});
+app.post('/digest/preferences', async (c) => {
+  const form = await c.req.parseBody();
+  const enabled = form.enabled === 'true' || form.enabled === '1';
+  const row = await weeklyDigest.setWeeklyDigestPreference(c.req.query('t') ?? '', enabled);
+  return row
+    ? notice(c, 'Email preferences saved.', enabled ? 'The pwamart weekly digest is on.' : 'The pwamart weekly digest is off.')
+    : notice(c, 'That link is not valid.', 'Nothing was changed.', 404);
 });
 
 app.get('/follow/confirm', async (c) => {

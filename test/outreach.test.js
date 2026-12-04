@@ -119,6 +119,7 @@ d('outreach end to end', () => {
   const claimant = `claim-${run}@acme.test`;
   const ownerEmail = `owner-${run}@acme.test`;
   const sent = [];
+  let digestIssueKey = null;
   const sendFn = async (m) => {
     sent.push(m);
     return true;
@@ -153,6 +154,8 @@ d('outreach end to end', () => {
 
   afterAll(async () => {
     if (!sql) return;
+    if (digestIssueKey) await sql.unsafe('delete from weekly_digest_issues where issue_key = $1', [digestIssueKey]);
+    await sql.unsafe('delete from weekly_digest_subscribers where lower(email) in (lower($1), lower($2))', [claimant, ownerEmail]);
     await sql`delete from publishers where slug in (${`acme-${run}`}, ${`own-${run}`})`;
     await sql`delete from users where email in (${ownerEmail}, ${`house-${run}@acme.test`})`;
     await sql`delete from outreach_sends where email in (${claimant}, ${ownerEmail})`;
@@ -213,5 +216,40 @@ d('outreach end to end', () => {
     await sql`update publishers set claimable = false where slug = ${`acme-${run}`}`;
     const t = await o.claimTargets(sql);
     expect(t.has(claimant)).toBe(false);
+  });
+
+  test('weekly digest auto-subscribes account owners, keeps opt-outs, and sends the frozen top list', async () => {
+    process.env.CROSS_PROMO = 'bundled';
+    const { syncSubscribers, runWeeklyDigest } = await import('../apps/web/src/weekly-digest.js');
+    const now = new Date();
+    now.setUTCHours(16, 0, 0, 0);
+    while (now.getUTCDay() !== 2) now.setUTCDate(now.getUTCDate() - 1);
+    const signalAt = new Date(now.getTime() - 24 * 60 * 60_000);
+    const [live] = await sql`select id from apps where slug = ${`own-live-${run}`}`;
+    await sql`insert into app_installs (app_id, method, created_at) values (${live.id}, 'mcp', ${signalAt})`;
+    await sql`update outreach_sends set sent_at = now() - interval '8 days' where email in (${claimant}, ${ownerEmail})`;
+    await syncSubscribers(sql);
+    const preferences = await sql`
+      select lower(email) as email, status from weekly_digest_subscribers
+      where lower(email) in (${claimant}, ${ownerEmail}) order by lower(email)
+    `;
+    expect(preferences).toEqual([
+      { email: claimant, status: 'unsubscribed' },
+      { email: ownerEmail, status: 'subscribed' },
+    ]);
+
+    sent.length = 0;
+    const result = await runWeeklyDigest({ sql, now, batch: 200, sendFn });
+    expect(result.sent).toBeGreaterThan(0);
+    const digest = sent.find((message) => message.to === ownerEmail);
+    expect(digest.text).toContain('TOP ');
+    expect(digest.text).toContain('YOUR LISTINGS');
+    expect(digest.text).toContain('installs');
+    expect(digest.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    expect(digest.text).toContain('/digest/preferences?t=');
+    expect(sent.some((message) => message.to === claimant)).toBe(false);
+    const [issue] = await sql`select issue_key from weekly_digest_issues where listings is not null order by created_at desc limit 1`;
+    digestIssueKey = issue.issue_key;
+    expect(issue.issue_key).toMatch(/^\d{4}-W\d{2}$/);
   });
 });

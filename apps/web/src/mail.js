@@ -5,12 +5,12 @@ import { config } from './config.js';
  * Email through Resend over plain fetch. With no key configured (local, tests)
  * the message is logged instead, so sign-in still works on a dev box.
  */
-export async function send({ to, subject, text, replyTo, headers }) {
+export async function send({ to, subject, text, html, replyTo, headers, fetchImpl = fetch }) {
   if (!config.mail.enabled) {
     console.log(`[mail] (not sent, RESEND_API_KEY unset) to=${to} subject=${subject}\n${text}`);
     return false;
   }
-  const res = await fetch('https://api.resend.com/emails', {
+  const res = await fetchImpl('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${config.mail.resendKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -18,13 +18,15 @@ export async function send({ to, subject, text, replyTo, headers }) {
       to,
       subject,
       text,
+      ...(html ? { html } : {}),
       ...(replyTo ? { reply_to: replyTo } : {}),
       ...(headers ? { headers } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return true;
+  const body = await res.json().catch(() => ({}));
+  return { id: body?.id ?? null };
 }
 
 export const sendLoginLink = ({ email, url }) =>

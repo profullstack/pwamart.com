@@ -296,6 +296,7 @@ export async function unsubscribe(token, sql = db()) {
   if (!token) return null;
   const [row] = await sql`
     update outreach_recipients set opted_out_at = coalesce(opted_out_at, now()) where token = ${String(token)} returning email`;
+  if (row) await sql.unsafe("update weekly_digest_subscribers set status = 'unsubscribed', updated_at = now() where lower(email) = lower($1)", [row.email]);
   return row ?? null;
 }
 
@@ -326,14 +327,19 @@ export async function runOutreach({
   const recent = new Set(
     (await sql`select distinct email from outreach_sends where sent_at > now() - make_interval(hours => ${GAP_HOURS})`).map((r) => r.email),
   );
-  const optedOut = new Set((await sql`select email from outreach_recipients where opted_out_at is not null`).map((r) => r.email));
+  const optedOut = new Set([
+    ...(await sql`select lower(email) as email from outreach_recipients where opted_out_at is not null`).map((r) => r.email),
+    ...(await sql`select lower(email) as email from newsletter_subscribers where unsubscribed_at is not null`).map((r) => r.email),
+    ...(await sql`select lower(email) as email from weekly_digest_subscribers where status in ('unsubscribed', 'suppressed')`).map((r) => r.email),
+  ]);
+  const digestSubscribers = new Set((await sql`select lower(email) as email from weekly_digest_subscribers where status = 'subscribed'`).map((r) => r.email));
   const counts = new Map();
   for (const r of await sql`select email, k, count(*)::int as n from outreach_sends, unnest(kinds) k group by 1, 2`) {
     if (!counts.has(r.email)) counts.set(r.email, {});
     counts.get(r.email)[r.k] = r.n;
   }
 
-  const emails = [...new Set([...owners.keys(), ...claims.keys()])].filter((e) => !excluded(e) && !recent.has(e) && !optedOut.has(e));
+  const emails = [...new Set([...owners.keys(), ...claims.keys()])].filter((e) => !excluded(e) && !recent.has(e) && !optedOut.has(e) && !digestSubscribers.has(e));
   const tally = { due: emails.length, sent: 0, skipped: 0, failed: 0, kinds: {} };
   for (const email of emails) {
     if (tally.sent >= batch) break;
