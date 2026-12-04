@@ -35,23 +35,28 @@ export async function syncSubscribers(sql = db()) {
   `;
   const emails = [...new Set(candidates.map((row) => lower(row.email)).filter((email) => !excluded(email)))];
   if (!emails.length) return 0;
-  const tokens = emails.map(() => makeToken());
-  const rows = await sql`
-    insert into weekly_digest_subscribers (email, token, status, source)
-    select e.email, e.token,
-           case when exists (
-             select 1 from outreach_recipients r
-             where lower(r.email) = e.email and r.opted_out_at is not null
-           ) or exists (
-             select 1 from newsletter_subscribers n
-             where lower(n.email) = e.email and n.unsubscribed_at is not null
-           ) then 'unsubscribed' else 'subscribed' end,
-           'account_or_owner'
-    from unnest(${sql.array(emails, 'text')}, ${sql.array(tokens, 'text')}) as e(email, token)
-    on conflict ((lower(email))) do nothing
-    returning id
+  const optOutRows = await sql`
+    select lower(email) as email from outreach_recipients where opted_out_at is not null
+    union
+    select lower(email) as email from newsletter_subscribers where unsubscribed_at is not null
   `;
-  return rows.length;
+  const optedOut = new Set(optOutRows.map((row) => lower(row.email)));
+  const inserts = emails.map((email) => ({
+    email,
+    token: makeToken(),
+    status: optedOut.has(email) ? 'unsubscribed' : 'subscribed',
+    source: 'account_or_owner',
+  }));
+  let added = 0;
+  for (let i = 0; i < inserts.length; i += 500) {
+    const rows = await sql`
+      insert into weekly_digest_subscribers ${sql(inserts.slice(i, i + 500))}
+      on conflict ((lower(email))) do nothing
+      returning id
+    `;
+    added += rows.length;
+  }
+  return added;
 }
 
 async function allListingSignals(sql, since, until) {
@@ -344,9 +349,17 @@ export async function setWeeklyDigestPreference(token, enabled, sql = db()) {
 
 /** A production-only test entry point used by the deploy host's existing mail transport. */
 export async function sendTestDigest({ email = 'riotcoder@profullstack.com', sql = db(), sendFn = send, now = new Date() } = {}) {
+  email = lower(email);
+  if (email !== 'riotcoder@profullstack.com') throw new Error('weekly digest preview is restricted to riotcoder@profullstack.com');
   const prepared = await prepareDigest(sql, now);
   if (!prepared?.top.length) throw new Error('no real weekly listing signals are available yet');
-  const recipient = { email: lower(email), token: makeToken() };
+  const [subscriber] = await sql`
+    insert into weekly_digest_subscribers (email, token, status, source)
+    values (${email}, ${makeToken()}, 'unsubscribed', 'test_preview')
+    on conflict ((lower(email))) do update set status = 'unsubscribed', updated_at = now()
+    returning token
+  `;
+  const recipient = { email, token: subscriber.token };
   const promo = await promoBlock({ site: 'pwamart.com', audience: 'makers', seed: recipient.email }).catch(() => ({}));
   const message = buildDigestMessage({ ...recipient, issue: prepared.issue, top: prepared.top, promo });
   const result = await sendFn(message);
