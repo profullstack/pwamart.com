@@ -1,4 +1,4 @@
-import { close } from '@pwamart/db';
+import { close } from '../packages/db/src/index.js';
 import { sendTestDigest } from '../apps/web/src/weekly-digest.js';
 
 const email = process.argv[2] ?? 'riotcoder@profullstack.com';
