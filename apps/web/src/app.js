@@ -454,6 +454,7 @@ app.get('/i/:code', async (c) => {
 const asset = (file, type, cache = 'no-cache') => (c) => c.body(pub(file), 200, { 'content-type': type, 'cache-control': cache });
 app.get('/assets/store.css', asset('store.css', 'text/css; charset=utf-8'));
 app.get('/assets/store.js', asset('store.js', 'text/javascript; charset=utf-8'));
+app.get('/assets/games.js', asset('games.js', 'text/javascript; charset=utf-8'));
 app.get('/assets/console.js', asset('console/console.js', 'text/javascript; charset=utf-8'));
 app.get('/assets/console.css', asset('console/console.css', 'text/css; charset=utf-8'));
 // The sign-up form's company-from-work-email helper (@profullstack/profile).
@@ -884,7 +885,7 @@ app.get('/llms.txt', (c) =>
 > them on iPhone, Android, macOS, Windows and Linux from a browser, the CLI, the
 > TUI, the desktop app, TronBrowser or an AI agent. Installing is free.
 
-Games directory: ${config.siteUrl}/games. Play the daily Pit World trivia round or browse developer-submitted games.
+Games: ${config.siteUrl}/games, the one home for our games. Play the daily trivia round and save your score there, or browse developer-submitted games.
 
 Publisher plans: Free (1 publisher, 10 apps), Pro $10/year (10 publishers, 100 apps),
 Unlimited $199/year (unlimited publishers and apps, shared orgs, teams, projects).

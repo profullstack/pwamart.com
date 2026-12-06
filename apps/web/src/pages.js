@@ -480,25 +480,38 @@ export function browsePage({ q, category, sort, list, counts, offset, limit, sta
   return layout({ title, path: category === ADULT ? `/apps?category=${ADULT}` : feature ? `/apps?feature=${feature}` : surface ? `/apps?surface=${surface}` : '/apps', body, stats, noindex: category === ADULT ? 'adult' : Boolean(q) });
 }
 
-/** The games directory: our original daily game leads, followed by published developer PWAs. */
-export function gamesDirectoryPage({ stats, apps = [], featured = [], count = 0, priceCents = 0 } = {}) {
+/** The games directory: the original daily trivia round plays right here first, then published developer PWAs.
+ *  pwamart.com/games is the ONE home for games (Anthony 2026-12-06). The round, play, score and leaderboard
+ *  API stays on pit.world (CORS *, already in connect-src); /assets/games.js drives it. The directory works
+ *  without JS; the round needs it. */
+export function gamesDirectoryPage({ stats, apps = [], featured = [], count = 0, priceCents = 0, gameApi = 'https://pit.world' } = {}) {
   const price = priceCents ? `$${(priceCents / 100).toFixed(priceCents % 100 ? 2 : 0)}` : null;
   const body = `<div class="wrap">
   <section class="games-hero">
     <div>
       <div class="eyebrow">pwamart · Games</div>
       <h1>Good games, <em>one tap away.</em></h1>
-      <p class="lede">A hand-picked directory of browser games that install as PWAs. Play the original daily trivia round from pit.world, then find new games from independent developers.</p>
-      <div class="hero-actions"><a class="btn primary lg" href="https://pit.world/games/">Play today's daily round</a><a class="btn lg" href="/console/submit">Submit a PWA game</a></div>
+      <p class="lede">Play today's original trivia round right here, then browse browser games from independent developers that install as PWAs.</p>
+      <div class="hero-actions"><a class="btn primary lg" href="#daily-round">Play today's daily round</a><a class="btn lg" href="/console/submit">Submit a PWA game</a></div>
       <p class="muted">${e(count)} published games · Free to browse · No prize pots or crypto payouts</p>
     </div>
-    <article class="games-own card">
-      <div class="games-own-art" aria-hidden="true"><span>10</span><i>daily questions</i><b>✳</b></div>
+    <article class="games-own card games-play" id="daily-round" aria-labelledby="daily-round-title" data-pf-games data-api="${e(gameApi)}" data-site="pwamart.com">
       <div class="eyebrow">Original · Daily trivia</div>
-      <h2>Pit World Daily Games</h2>
-      <p>A fresh, short round about the open web, browsers and curious facts, with a daily leaderboard.</p>
-      <a class="text-link" href="https://pit.world/games/">Play the round <span aria-hidden="true">↗</span></a>
+      <h2 id="daily-round-title">Today's quick round</h2>
+      <p class="games-topic" data-game-topic>Ten questions, a few minutes, a fresh round every day.</p>
+      <p class="games-status" data-game-status role="status" aria-live="polite">Loading today's round…</p>
+      <div class="games-content" data-game-content><noscript><p>Turn on JavaScript to play the daily round.</p></noscript></div>
     </article>
+  </section>
+
+  <section class="games-daily block">
+    <div class="games-board card"><div class="eyebrow">Play fair</div><h2>Today's leaderboard</h2><ol data-game-leaderboard><li>Loading the board…</li></ol></div>
+    <form class="games-digest-form" data-games-subscribe data-api="${e(gameApi)}" toolname="get_daily_game_email" tooldescription="Opt in to one short daily trivia round by email (confirm first)">
+      <div class="eyebrow">Daily round by email</div>
+      <label for="games-daily-email">Get one short round a day. We send a confirmation link first; every game email has a one-click unsubscribe.</label>
+      <div class="field-group"><input id="games-daily-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><button class="btn primary" type="submit">Send me the daily round</button></div>
+      <small data-games-subscribe-status role="status" aria-live="polite"></small>
+    </form>
   </section>
 
   <p class="games-premium"><span class="eyebrow">Optional publisher spotlight</span> The existing pwamart featured listing is ${price ?? 'available at current pricing'}; <a href="/featured">see the current terms</a>. No new game-specific price is set here.</p>
@@ -520,10 +533,11 @@ export function gamesDirectoryPage({ stats, apps = [], featured = [], count = 0,
 </div>`;
   return layout({
     title: 'Browser Games Directory',
-    description: 'Discover installable PWA browser games, play Pit World Daily Games, and join the opt-in weekly digest of new games.',
+    description: 'Play the daily trivia round, discover installable PWA browser games, and join the opt-in weekly digest of new games.',
     path: '/games',
     body,
     stats,
+    head: '<script src="/assets/games.js" type="module"></script>',
   });
 }
 
