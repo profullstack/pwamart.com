@@ -1363,7 +1363,9 @@ d('get featured for $19 + the newsletter', () => {
     const llms = await (await app.request('/llms.txt')).text();
     expect(llms).toContain('/apps/:slug/feature');
     const games = await (await app.request('/games')).text();
-    expect(games).toContain('Pit World Daily Games');
+    expect(games).toContain('data-pf-games');
+    expect(games).not.toContain('pit.world/games');
+    expect((await app.request('/assets/games.js')).status).toBe(200);
     expect(games).toContain('name="source" value="games-directory"');
     expect(games).toContain('weekly digest of newly published browser games');
     const sitemap = await (await app.request('/sitemap.xml')).text();
