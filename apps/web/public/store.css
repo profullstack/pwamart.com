@@ -463,3 +463,24 @@ pre.code { margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; background:
 .legal h2 { margin: 28px 0 10px; font-size: 20px; }
 .legal p, .legal li { line-height: 1.65; }
 .legal ul { padding-left: 1.2rem; }
+
+/* ---------------------------------------------------------- daily round (pwamart.com/games) -- */
+.games-play { min-height: 300px; display: grid; align-content: start; gap: 8px; padding: 22px; }
+.games-play h2 { margin: 4px 0 0; }
+.games-topic, .games-status { margin: 0; color: var(--muted); }
+.games-content { display: grid; gap: 10px; margin-top: 6px; }
+.games-content .btn { justify-self: start; }
+.games-question { margin: 4px 0 6px; font: 500 22px/1.3 var(--serif); }
+.games-options { display: grid; gap: 8px; }
+.games-options button { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.games-options button:hover { border-color: var(--orange); background: var(--paper-2); }
+.games-options button:focus-visible, .games-name:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+.games-content .field-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.games-name { flex: 1 1 180px; min-width: 0; height: 44px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); font: inherit; }
+.games-daily { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+.games-board { padding: 20px; }
+.games-board h2 { margin: 8px 0; font-size: 24px; }
+.games-board ol { margin: 0; padding-left: 22px; }
+.games-board li { padding: 3px 0; color: var(--muted); }
+.games-board li strong { color: var(--ink); }
+@media (max-width: 760px) { .games-daily { grid-template-columns: 1fr; } }
