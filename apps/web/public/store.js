@@ -354,6 +354,21 @@ const trackShare = (network) => {
 };
 document.querySelectorAll('#share [data-net]').forEach((a) => a.addEventListener('click', () => trackShare(a.dataset.net)));
 document.querySelector('#share [data-copy-post]')?.addEventListener('click', () => trackShare('copy'));
+// The share row under the app's header: the links work on their own; this counts the click and adds Copy link.
+document.querySelectorAll('.share-row [data-net]').forEach((a) => a.addEventListener('click', () => trackShare(a.dataset.net)));
+for (const btn of document.querySelectorAll('.share-row [data-copy-link]')) {
+  btn.hidden = false;
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copyLink);
+      btn.textContent = 'Copied';
+      trackShare('copy');
+    } catch {
+      btn.textContent = 'Copy failed';
+    }
+    setTimeout(() => (btn.textContent = 'Copy link'), 1500);
+  });
+}
 
 // Install pwamart itself.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

@@ -521,6 +521,13 @@ api.delete('/comments/:id', async (c) => {
   return c.json(await deleteComment(c.req.param('id'), user).catch(commentFail));
 });
 
+/** Share links for a published listing: "<app name>, found on pwamart.com" on each network. Nothing is posted. */
+api.get('/apps/:slug/share', async (c) => {
+  const row = await getApp(c.req.param('slug'));
+  if (!row) return c.json({ error: 'no such app' }, 404);
+  const { appShare } = await import('./pages.js');
+  return c.json(appShare(row));
+});
 /** A share-button click: {network: x|bluesky|linkedin|reddit|hn|mastodon|copy}. Anonymous works, earns nothing. */
 api.post('/apps/:slug/share', async (c) => {
   const row = await getApp(c.req.param('slug'));

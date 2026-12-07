@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { db } from '@pwamart/db';
 import { Rejection, clientIp, createBulkSubmit, createDefaultAi, createScreenshotter, pgStore, pingIndexNow } from '@profullstack/bulk-submit';
 import { createHandler } from '@profullstack/bulk-submit/hono';
+import { renderGuidedWidget } from '@profullstack/bulk-submit/guided';
 import { renderWidget } from '@profullstack/bulk-submit/ui';
+import { appBadgeRow, checkBadge, siteSnippet } from './badge.js';
 import { ADULT, ADULT_LABEL, CATEGORIES, config } from './config.js';
 import { staffListing } from './imports.js';
 import { InspectError, inspect } from './inspect.js';
@@ -35,12 +37,21 @@ import { InspectError, inspect } from './inspect.js';
  *    which signed-out readers never see, and are never pinged to IndexNow.
  *  - Caps per 24 h: 50 domains per address without an account, 1,000 per account
  *    (session or pm_live_ key), none for staff.
+ *
+ * The guided flow (/submit) is the same engine for one app: Website, Screenshot,
+ * Review, Badge, Live. POST { url, review: true } holds the listing before publish
+ * until its submitter has read it (POST {base}/:batchId/review, with edits or {}),
+ * or for 30 minutes. It lists through the same adapter, so every rule above holds.
+ * The badge step offers our by-site badge (badge.js siteSnippet); it is optional,
+ * and the listing only gets its check mark from our own backlink check.
  */
 
 export const BULK_BASE = '/api/submit/bulk';
 /** The same API under /api/v1, where the CLI client and the MCP tools call. */
 export const BULK_V1 = '/api/v1/submit/bulk';
 export const BULK_PAGE = '/submit/bulk';
+/** The guided page: one app, five steps. */
+export const GUIDED_PAGE = '/submit';
 export const BULK_CAPS = { anonymous: 50, member: 1000, maxPerSubmit: 1000 };
 /** Accounts with this prefix never use up an allowance (staff). */
 export const UNLIMITED_PREFIX = 'admin:';
@@ -99,11 +110,18 @@ export function cachedInspector(inspectFn = inspect, { ttlMs = 15 * 60_000, max 
 }
 
 /** The site contract: our categories, our duplicate and PWA checks, our listing, our picture storage. */
-export function bulkAdapter({ sql = db(), inspectFn = inspect, siteUrl = () => config.siteUrl, indexNow = null, ping = pingIndexNow } = {}) {
+export function bulkAdapter({ sql = db(), inspectFn = inspect, siteUrl = () => config.siteUrl, indexNow = null, ping = pingIndexNow, badgeRow = appBadgeRow, badgeCheck = checkBadge } = {}) {
   const read = cachedInspector(inspectFn);
   const site = () => (typeof siteUrl === 'function' ? siteUrl() : siteUrl).replace(/\/$/, '');
   // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
   const listed = async (origin) => (await sql`select 1 as x from apps where origin = ${origin} and status <> 'removed' limit 1`).length > 0;
+  // The engine saw a link to us on the homepage. Our own check (badge.js) decides the
+  // check mark: it wants the link to be the listing or the by-site badge.
+  const confirmBadge = async (url) => {
+    const slug = String(url ?? '').split('/apps/')[1]?.split(/[/?#]/)[0];
+    const row = slug ? await badgeRow(slug).catch(() => null) : null;
+    if (row) await badgeCheck(row, { siteUrl: site() }).catch((err) => console.error(`[bulk] badge ${slug}: ${err.message}`));
+  };
   return {
     name: 'pwamart.com, the app store for installable web apps (PWAs)',
     categories: bulkCategories,
@@ -140,7 +158,8 @@ export function bulkAdapter({ sql = db(), inspectFn = inspect, siteUrl = () => c
         : [];
       const host = new URL(report.origin).hostname.replace(/^www\./, '');
       const list = () => staffListing(
-        { name: report.app.name || record.name, url: report.url, description: record.longDescription, tags: record.tags },
+        // A submitter who edited the listing in the guided flow chose the name; otherwise the manifest's.
+        { name: (record.edited && record.name) || report.app.name || record.name, url: report.url, description: record.longDescription, tags: record.tags },
         {
           category,
           sql,
@@ -166,8 +185,11 @@ export function bulkAdapter({ sql = db(), inspectFn = inspect, siteUrl = () => c
       const url = `${site()}/apps/${r.slug}`;
       // Adult listings stay out of every index; everything else is pinged to Bing and Yandex.
       if (!adult && indexNow?.key) ping(indexNow, [url]).catch(() => {});
+      if (record.badgeVerified) await confirmBadge(url);
       return { url };
     },
+    /** The badge was found after the listing went live (guided flow, Verify). */
+    badgeVerified: ({ url }) => confirmBadge(url),
     // Adult sites are listed under Adult (18+) rather than refused; noindex sites asked not to be listed.
     policy: { adult: 'flag', noindex: 'reject', minQuality: 35 },
   };
@@ -208,13 +230,14 @@ export const indexNowConfig = (env = process.env, siteUrl = config.siteUrl) =>
   env.INDEXNOW_KEY ? { key: env.INDEXNOW_KEY, keyLocation: `${siteUrl.replace(/\/$/, '')}/${env.INDEXNOW_KEY}.txt` } : null;
 
 /** The engine. Tests pass their own store, fetcher, screenshotter, AI and inspector. */
-export function createBulk({ sql = db(), env = process.env, inspectFn, store, ...options } = {}) {
+export function createBulk({ sql = db(), env = process.env, inspectFn, badgeCheck, store, ...options } = {}) {
   const models = (env.PWAMART_BULK_C0MPUTE_MODELS ?? '').split(',').map((m) => m.trim()).filter(Boolean);
   // Someone is usually watching the paste page: c0mpute gets 30 s before Anthropic is asked.
   const timeoutMs = Number(env.PWAMART_BULK_C0MPUTE_TIMEOUT_MS) || 30_000;
   const ai = options.ai ?? createDefaultAi({ env, c0mpute: { models: models.length ? models : BULK_C0MPUTE_MODELS, timeoutMs, stallMs: Math.min(timeoutMs, 30_000) } });
   return createBulkSubmit({
-    adapter: bulkAdapter({ sql, ...(inspectFn && { inspectFn }), indexNow: indexNowConfig(env) }),
+    adapter: bulkAdapter({ sql, ...(inspectFn && { inspectFn }), ...(badgeCheck && { badgeCheck }), indexNow: indexNowConfig(env) }),
+    badge: guidedBadge(),
     store: store ?? uncappedStaff(pgStore((text, params) => sql.unsafe(text, params ?? []))),
     screenshot: nonBlankScreenshots(),
     // upsert pings IndexNow itself, for the listing page and never for an adult one.
@@ -227,6 +250,27 @@ export function createBulk({ sql = db(), env = process.env, inspectFn, store, ..
     ...options,
     ai,
   });
+}
+
+/**
+ * The Badge step: our existing by-site badge (the one the shared footer uses), so
+ * the snippet is known before the listing has a slug. Optional, as it always was.
+ */
+export function guidedBadge(siteUrl = config.siteUrl) {
+  const site = siteUrl.replace(/\/$/, '');
+  return {
+    url: `${site}/`,
+    host: new URL(site).hostname,
+    html: (record) => {
+      let host = 'your-app.example';
+      try {
+        host = new URL(record.origin).hostname.replace(/^www\./, '');
+      } catch {}
+      return siteSnippet(site, host);
+    },
+    required: false,
+    dofollow: false,
+  };
 }
 
 let engine = null;
@@ -246,10 +290,11 @@ export function mountBulk(app, { identify, engine: get = bulk, worker = true, pu
   const who = new WeakMap();
   // Built per request (a closure, nothing more), so a swapped engine (setBulk) is the one used.
   const handler = (base) =>
-    createHandler(get(), { basePath: base, identify: (req) => who.get(req) ?? null, page: false, worker, maxBodyBytes: 1_000_000, publicOrigin: publicOrigin() });
+    createHandler(get(), { basePath: base, identify: (req) => who.get(req) ?? null, page: false, guided: false, worker, maxBodyBytes: 1_000_000, publicOrigin: publicOrigin() });
   for (const base of [BULK_BASE, BULK_V1]) {
     const route = async (c) => {
       if (c.req.method === 'GET' && c.req.path.replace(/\/$/, '') === base) return c.redirect(BULK_PAGE, 302);
+      if (c.req.method === 'GET' && c.req.path.replace(/\/$/, '') === `${base}/guided`) return c.redirect(GUIDED_PAGE, 302);
       if (c.req.method === 'POST') who.set(c.req.raw, await identify(c));
       return (await handler(base)(c.req.raw)) ?? c.json({ error: 'not found' }, 404);
     };
@@ -284,6 +329,28 @@ export function bulkWidget() {
     placeholder: 'yourapp.com\nhttps://another.app\nthird.dev',
     button: 'Validate, scan and list',
   }).replace(/<h1>([\s\S]*?)<\/h1>/, '<h2 class="bs-title">$1</h2>');
+}
+
+/** pwamart's colors for the guided widget and its share row. */
+export const GUIDED_THEME = `
+.guided-submit{--bs-accent:var(--orange);--bs-pass:var(--green);--bs-fail:#b3261e;--bs-bg:var(--card);--bs-fg:var(--ink);--bs-muted:var(--muted);--bs-border:var(--line);--bs-radius:var(--radius);--bs-font:var(--sans);--bs-mono:var(--mono);max-width:none;padding:0;background:transparent}
+.guided-submit .gs-title{font:600 22px/1.2 var(--sans);margin:0 0 6px;letter-spacing:0;text-align:center}
+.guided-submit .gs-panel{background:var(--card)}
+.guided-submit input[type=text],.guided-submit select,.guided-submit textarea{background:var(--paper)}
+.guided-submit .pf-share{--sh-border:var(--line);--sh-accent:var(--orange)}
+`;
+
+/** The five-step widget (Website, Screenshot, Review, Badge, Live) for /submit. */
+export function guidedWidget(siteUrl = config.siteUrl) {
+  return renderGuidedWidget({
+    action: BULK_BASE,
+    site: new URL(siteUrl).host,
+    badge: true,
+    title: 'Paste your app\u2019s URL',
+    intro: 'We check that it installs, take a screenshot and write the listing. You review it, and it goes live.',
+    placeholder: 'https://yourapp.com',
+    rules: 'Installable web apps only: the site needs a web app manifest that passes the install checks. Parked, spam and unsafe sites are turned away automatically.',
+  }).replace(/<h1>([\s\S]*?)<\/h1>/, '<h2 class="gs-title">$1</h2>');
 }
 
 /* --------------------------------------------------------------- images -- */

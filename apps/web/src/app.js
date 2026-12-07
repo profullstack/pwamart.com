@@ -32,8 +32,8 @@ import { PROFILE_ENHANCE_SCRIPT, profileTemplate, profiles } from './user-profil
 import * as credits from './credits.js';
 import * as outreach from './outreach.js';
 import { e as escapeHtml } from './pages.js';
-import { BULK_CAPS, BULK_PAGE, BULK_THEME, bulkWidget, clientIp, indexNowConfig, mountBulk, readImage, whoFor } from './bulk.js';
-import { bulkSubmitPage } from './pages.js';
+import { BULK_CAPS, BULK_PAGE, BULK_THEME, GUIDED_PAGE, GUIDED_THEME, bulkWidget, clientIp, guidedWidget, indexNowConfig, mountBulk, readImage, whoFor } from './bulk.js';
+import { bulkSubmitPage, guidedSubmitPage } from './pages.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PUB = join(here, '..', 'public');
@@ -643,7 +643,11 @@ app.get('/apps/:slug/icon-badge.svg', async (c) => {
   return c.redirect(PWAMART_OPENICON_URL, 302);
 });
 app.get('/publish', (c) => c.redirect('/console/submit', 302));
-app.get('/submit', (c) => c.redirect('/console/submit', 302));
+// One app, five steps: Website, Screenshot, Review, Badge, Live (bulk.js, the same engine as bulk submit).
+app.get(GUIDED_PAGE, async (c) => {
+  const user = configured() ? await member(c) : null;
+  return html(c, guidedSubmitPage({ stats: await stats(), widget: guidedWidget(), theme: GUIDED_THEME, user }));
+});
 
 /* ------------------------------------------------------------ bulk submit -- */
 
@@ -935,6 +939,14 @@ step, under an unclaimed publisher its owner can claim. Sites without a manifest
 - GET  /api/submit/bulk/:batchId           every domain's stage, pass/fail and reason; ?stream=1 for SSE
 Caps per 24 h: ${BULK_CAPS.anonymous} domains per address anonymously, ${BULK_CAPS.member} with an account (session or pm_live_ key), staff unlimited.
 
+## Submit one app in five steps (${config.siteUrl}/submit)
+Website, Screenshot, Review, Badge, Live: the same engine, held before publish so the submitter can read and edit the listing.
+- POST /api/submit/bulk {"url": "https://your.app", "review": true}   202 {batchId, statusUrl}
+- GET  /api/submit/bulk/:batchId           items[0].awaiting = "review", items[0].review (name, descriptions, category, tags), guided.badge.html
+- POST /api/submit/bulk/:batchId/review    {name?, shortDescription?, longDescription?, category?, tags?} or {}: publish. Left alone, it publishes itself after 30 minutes.
+- POST /api/submit/bulk/:batchId/badge     look for the pwamart badge on the homepage (optional)
+- GET  /api/v1/apps/:slug/share            share links for a listing (X, Bluesky, W3BS Social, Mastodon, LinkedIn, Reddit, Hacker News and more)
+
 ## Get featured
 $19, paid once in any major coin or PayPal: ${config.siteUrl}/featured. Includes a free ad across the CrawlProof network
 for the same week; reach: ${config.siteUrl}/advertise. Newsletter: ${config.siteUrl}/newsletter
@@ -969,7 +981,7 @@ A homepage that links back earns the listing the ✓ and a followed link (re-che
 ## MCP
 - Hosted: POST ${config.siteUrl}/mcp (JSON-RPC, streamable HTTP)
 - stdio: npx -y @profullstack/pwamart-mcp   (PWAMART_API_KEY for publishing tools)
-Tools: search_apps (surface=cli|api|mcp|desktop, sort=votes), get_app, bulk_submit, bulk_status, list_categories, list_collections, get_collection, install_app, submit_app, verify_app, publish_app, get_badge, check_badge, feature_app (credit=true), upvote_app, review_app, comment, list_comments, my_karma, leaderboard
+Tools: search_apps (surface=cli|api|mcp|desktop, sort=votes), get_app, bulk_submit (review=true holds it for bulk_review), bulk_status, bulk_review, bulk_badge, share_links, list_categories, list_collections, get_collection, install_app, submit_app, verify_app, publish_app, get_badge, check_badge, feature_app (credit=true), upvote_app, review_app, comment, list_comments, my_karma, leaderboard
 
 ## CLI + TUI
 - curl -fsSL ${config.siteUrl}/install.sh | sh    (or npm i -g @profullstack/pwamart)

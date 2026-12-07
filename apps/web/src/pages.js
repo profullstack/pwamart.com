@@ -4,6 +4,7 @@ import { publisherPosts } from './share-posts.js';
 import { claudeMcpLines, mcpConfig } from './collections.js';
 import { BADGE_H, BADGE_W, SQUARE_BADGE_SIZE, badgeSnippets } from './badge.js';
 import { ACTIONS, perCredit } from './karma.js';
+import { shareLinks } from '@profullstack/bulk-submit/share';
 
 /**
  * Server-rendered store pages. Plain template strings: every value from the
@@ -80,7 +81,7 @@ ${head}
     <a href="/developers">Developers</a>
     <a href="/pricing">Pricing</a>
     <a class="keep" href="/console">Console</a>
-    <a class="cta" href="/console/submit">Submit app</a>
+    <a class="cta" href="/submit">Submit app</a>
   </nav>
 </div></header>
 ${
@@ -107,6 +108,31 @@ ${siteFooter()}
  * creative follows the reader's light/dark preference itself (no theme param).
  * text_link is the one fluid format (40px, carries its own "Sponsored" mark).
  */
+/** What a share says and links to: "<app name>, found on pwamart.com". */
+export function appShare(app, site = config.siteUrl) {
+  const url = `${site.replace(/\/$/, '')}/apps/${app.slug}`;
+  const host = new URL(site).host;
+  return { url, title: app.name, text: `${app.name}, found on ${host}`, links: shareLinks({ url, title: app.name, site: host }) };
+}
+
+// The share row's network ids -> the ids the karma ledger tracks (karma.js SHARE_NETWORKS).
+const TRACKED_NET = { hackernews: 'hn' };
+
+/**
+ * The share row under an app's header: one plain link per network (X, Bluesky,
+ * W3BS Social, Mastodon, LinkedIn, Reddit, Hacker News, Threads, Facebook,
+ * Telegram, WhatsApp, email), so it works with JavaScript off. store.js adds
+ * Copy link and counts the click for karma, as it does for the builder below.
+ */
+export function shareRow(app) {
+  const s = appShare(app);
+  return `<div class="share-row" aria-label="Share ${e(app.name)}">
+        <span class="share-row-label">Share</span>
+        ${s.links.map((l) => `<a data-net="${e(TRACKED_NET[l.id] ?? l.id)}" href="${e(l.href)}" target="_blank" rel="noopener nofollow" title="Share on ${e(l.label)}">${e(l.label)}</a>`).join('')}
+        <button type="button" data-copy-link="${e(s.url)}" hidden>Copy link</button>
+      </div>`;
+}
+
 /**
  * The share + badge builder on an app page: the store-button badge (dark/light),
  * copyable Markdown / HTML / text / link snippets, and a ready post with share
@@ -600,6 +626,7 @@ export function appPage({ app, publisher, reviews, related, releases = [], comme
         <div><b>${app.score ?? '–'}${app.score !== null ? '%' : ''}</b><span>pwa score</span></div>
         <div><b>${app.verified ? 'Yes' : 'No'}</b><span>verified</span></div>
       </div>
+      ${app.category === ADULT ? '' : shareRow(app)}
     </div>
     <div class="install-box">
       <button class="btn primary lg" id="install" type="button" data-app='${e(JSON.stringify(data))}'>
@@ -997,6 +1024,47 @@ export function developersPage({ stats }) {
   </section>
 </div>`;
   return layout({ title: 'Developers', path: '/developers', body, stats });
+}
+
+/* ---------------------------------------------------------------- submit -- */
+
+/** /submit: one app, five steps (Website, Screenshot, Review, Badge, Live), in our layout. */
+export function guidedSubmitPage({ stats, widget, theme = '', user = null }) {
+  const site = config.siteUrl;
+  const body = `<div class="wrap" style="max-width:820px">
+  <section class="block" style="padding-top:48px;text-align:center">
+    <div class="eyebrow">Submit your app</div>
+    <h1 style="margin:10px 0 14px">List your web app in five steps.</h1>
+    <p class="lede" style="margin-inline:auto">Website, Screenshot, Review, Badge, Live. Free, no review queue, and no account needed to start.</p>
+  </section>
+  <section class="block" style="padding-top:0">
+    <style>${theme}</style>
+    ${widget}
+    <noscript><p class="muted">This page needs JavaScript. Without it, post your URL to <code>${e(site)}/api/submit/bulk</code> or use <a href="/console/submit">the console</a>.</p></noscript>
+  </section>
+  <section class="block"><h2>What happens</h2>
+    <ol class="prose" style="padding-left:20px;display:grid;gap:6px">
+      <li><b>Website.</b> Paste the URL of your app. It must be reachable over HTTPS and link a web app manifest that passes the install checks.</li>
+      <li><b>Screenshot.</b> We check and scan the site, take a screenshot of the home page and write a description and category.</li>
+      <li><b>Review.</b> Read the listing and change the name, description, category or tags. If you leave, it publishes as written after 30 minutes.</li>
+      <li><b>Badge.</b> Add the pwamart badge to your home page for the ✓ and a followed link to your site. You can skip this.</li>
+      <li><b>Live.</b> Your listing is public, with links to share it.</li>
+    </ol>
+    <p>The listing goes up under an unclaimed publisher for your domain. ${user ? 'Claim it' : '<a href="/signin?next=/console">Sign in</a> and claim it'} from the listing page by proving the domain (DNS TXT, manifest, a well-known file or a meta tag) to edit it later, reply to reviews and see installs.</p>
+    <p class="muted" style="font-size:14.5px">Want drafts and your own publisher from the start? Use <a href="/console/submit">the console</a>. Many apps at once: <a href="/submit/bulk">bulk submit</a>.</p>
+  </section>
+  <section class="block"><h2>From a terminal or an agent</h2>
+    <div class="term"><div><span class="p">$</span> curl -X POST ${e(site)}/api/submit/bulk -H 'content-type: application/json' -d '{"url":"https://your.app","review":true}'</div><div><span class="p">$</span> curl -X POST ${e(site)}/api/submit/bulk/&lt;batchId&gt;/review -H 'content-type: application/json' -d '{}'</div></div>
+    <p>MCP: <code>bulk_submit</code> with <code>review: true</code>, then <code>bulk_status</code>, <code>bulk_review</code> and <code>bulk_badge</code> on <code>${e(site)}/mcp</code>.</p>
+  </section>
+</div>`;
+  return layout({
+    title: 'Submit your web app',
+    description: 'List an installable web app on pwamart in five steps: Website, Screenshot, Review, Badge, Live. Free, with no review queue.',
+    path: '/submit',
+    body,
+    stats,
+  });
 }
 
 /* ----------------------------------------------------------- bulk submit -- */
