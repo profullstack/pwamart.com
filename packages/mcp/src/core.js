@@ -265,7 +265,7 @@ export const TOOLS = [
     title: 'Bulk Submit Web Apps',
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
     description:
-      'List many web apps at once: pass domains (newline, comma or space separated, or an array). Each is validated (DNS, HTTPS, not parked, not already listed, an installable web app manifest), scanned (reputation, adult, noindex), described by AI, screenshotted and published under an unclaimed publisher its owner can claim, with no human step. Sites without a web app manifest are rejected with that reason. Returns a batchId at once; the work runs in the background, so follow it with bulk_status. Caps per day: 50 domains anonymously, 1,000 with an API key.',
+      'List many web apps at once: pass domains (newline, comma or space separated, or an array). Each is validated (DNS, HTTPS, not parked, not already listed, an installable web app manifest), scanned (reputation, adult, noindex), described by AI, screenshotted and published under an unclaimed publisher its owner can claim, with no human step. Sites without a web app manifest are rejected with that reason. Returns a batchId at once; the work runs in the background, so follow it with bulk_status. With review=true each listing is held before publish: read it with bulk_status, then publish it with bulk_review (it publishes itself after 30 minutes). Caps per day: 50 domains anonymously, 1,000 with an API key.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -273,6 +273,7 @@ export const TOOLS = [
           oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
           description: 'e.g. "notes.app\\nhttps://another.app" or ["notes.app", "another.app"]',
         },
+        review: { type: 'boolean', description: 'hold each listing before publish so it can be read and edited with bulk_review' },
       },
       required: ['domains'],
       additionalProperties: false,
@@ -282,13 +283,46 @@ export const TOOLS = [
     name: 'bulk_status',
     title: 'Bulk Submit Status',
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
-    description: 'Where a bulk submit is: counts (queued, running, done, rejected, failed), finished, and per domain its stage, pass/fail reason and listing URL. full=false (default) lists only domains that are finished.',
+    description: 'Where a bulk submit is: counts (queued, running, done, rejected, failed), finished, and per domain its stage, pass/fail reason and listing URL. full=false (default) lists only domains that are finished or waiting for bulk_review (those carry the written listing under review).',
     inputSchema: {
       type: 'object',
       properties: { batchId: { type: 'string' }, full: { type: 'boolean', description: 'every domain, unfinished ones too' } },
       required: ['batchId'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'bulk_review',
+    title: 'Review and Publish a Held Listing',
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
+    description: 'Publish a listing that bulk_submit held with review=true, with optional edits to its name, descriptions, category and tags. Text is plain (no links) and the category must be one of ours (the names bulk_status returns). Left alone, a held listing publishes itself after 30 minutes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        batchId: { type: 'string', description: 'the id bulk_submit returned' },
+        name: { type: 'string' },
+        shortDescription: { type: 'string', description: 'one line, up to 200 characters' },
+        longDescription: { type: 'string', description: 'up to 2000 characters' },
+        category: { type: 'string', description: 'a category name, e.g. "Productivity"' },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['batchId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'bulk_badge',
+    title: 'Check a Submission for the Badge',
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: true },
+    description: 'Read the submitted site homepage and look for the pwamart badge (a link back to pwamart). Returns verified, the reason and the HTML snippet to add. Optional: a listing publishes without it; with it the listing gets the check mark and a followed link. For a listing you own, use check_badge.',
+    inputSchema: { type: 'object', properties: { batchId: { type: 'string', description: 'the id bulk_submit returned' } }, required: ['batchId'], additionalProperties: false },
+  },
+  {
+    name: 'share_links',
+    title: 'Share Links for an App',
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+    description: 'Links that open a ready post about a pwamart listing on X, Bluesky, W3BS Social, Mastodon, LinkedIn, Reddit, Hacker News, Threads, Facebook, Telegram, WhatsApp and email. Nothing is posted.',
+    inputSchema: { type: 'object', properties: { slug: { type: 'string' } }, required: ['slug'], additionalProperties: false },
   },
 ];
 
@@ -395,12 +429,12 @@ export async function callTool(name, args, call, siteUrl) {
     case 'follow':
       return text(await call('/follow', json('POST', { kind: args.kind ?? 'app', slug: args.slug, email: args.email })));
     case 'bulk_submit': {
-      const r = await call('/submit/bulk', json('POST', { domains: args.domains }));
-      return text({ ...r, next: `bulk_status { "batchId": "${r.batchId}" }`, page: `${siteUrl}/submit/bulk` });
+      const r = await call('/submit/bulk', json('POST', { domains: args.domains, ...(args.review ? { review: true } : {}) }));
+      return text({ ...r, next: `bulk_status { "batchId": "${r.batchId}" }${args.review ? ', then bulk_review to publish' : ''}`, page: `${siteUrl}/submit/bulk` });
     }
     case 'bulk_status': {
       const s = await call(`/submit/bulk/${encodeURIComponent(args.batchId)}`);
-      const items = (args.full ? s.items : s.items.filter((i) => ['done', 'rejected', 'failed'].includes(i.state))).map((i) => ({
+      const items = (args.full ? s.items : s.items.filter((i) => ['done', 'rejected', 'failed'].includes(i.state) || i.awaiting)).map((i) => ({
         domain: i.origin,
         state: i.state,
         stage: i.stage,
@@ -408,9 +442,20 @@ export async function callTool(name, args, call, siteUrl) {
         url: i.url,
         category: i.category,
         screenshot: i.screenshot,
+        ...(i.awaiting ? { awaiting: i.awaiting, holdUntil: i.holdUntil, review: i.review } : {}),
+        ...(i.badge ? { badge: i.badge } : {}),
       }));
-      return text({ batchId: s.id, total: s.total, finished: s.finished, counts: s.counts, items });
+      return text({ batchId: s.id, total: s.total, finished: s.finished, counts: s.counts, items, ...(s.guided ? { categories: s.guided.categories, badge: s.guided.badge } : {}) });
     }
+    case 'bulk_review': {
+      const { batchId, ...edits } = args;
+      const i = await call(`/submit/bulk/${encodeURIComponent(batchId)}/review`, json('POST', edits));
+      return text({ domain: i.origin, state: i.state, title: i.title, category: i.category, next: `bulk_status { "batchId": "${batchId}" } for the listing URL` });
+    }
+    case 'bulk_badge':
+      return text(await call(`/submit/bulk/${encodeURIComponent(args.batchId)}/badge`, json('POST', {})));
+    case 'share_links':
+      return text(await call(`/apps/${encodeURIComponent(args.slug)}/share`));
     case 'subscribe_newsletter':
       return text(await call('/newsletter/subscribe', json('POST', { email: args.email, source: 'mcp' })));
     default:
@@ -425,7 +470,7 @@ export async function handleRpc(req, { call, siteUrl, version }) {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: 'pwamart', version },
-        instructions: 'pwamart is an app store for installable web apps (PWAs). Search with search_apps (surface=cli|api|mcp|desktop for apps that are also a CLI, API, MCP server or desktop app), read one with get_app, use install_app for platform steps, and list_collections / get_collection for agentic workflow bundles that install in one command. Publishing tools need an API key. bulk_submit lists many installable web apps at once (each checked, described and screenshotted with no human step); follow it with bulk_status.',
+        instructions: 'pwamart is an app store for installable web apps (PWAs). Search with search_apps (surface=cli|api|mcp|desktop for apps that are also a CLI, API, MCP server or desktop app), read one with get_app, use install_app for platform steps, and list_collections / get_collection for agentic workflow bundles that install in one command. Publishing tools need an API key. bulk_submit lists many installable web apps at once (each checked, described and screenshotted with no human step); follow it with bulk_status. With review=true a listing waits for bulk_review; bulk_badge checks for the badge and share_links gives share links for a listing.',
       };
     case 'tools/list':
       return { tools: TOOLS };

@@ -133,10 +133,13 @@ const page = (title) =>
   `<!doctype html><html lang="en"><head><title>${title}</title><meta name="description" content="${title} keeps your notes in sync."><link rel="manifest" href="/manifest.json"></head><body><h1>${title}</h1><p>${WORDS}</p></body></html>`;
 
 d('bulk: end to end against Postgres', () => {
-  let app, db, close, bulkMod, engine, sql;
+  let app, db, close, bulkMod, engine, engineOptions, sql;
   const SITE = 'http://localhost:3999';
   const reports = new Map();
   const pinged = [];
+  // What a fixture site's homepage carries besides the page (the badge, once its owner adds it).
+  const homepageExtra = new Map();
+  const badgeChecks = [];
 
   beforeAll(async () => {
     process.env.SITE_URL = SITE;
@@ -154,10 +157,12 @@ d('bulk: end to end against Postgres', () => {
     reports.set('https://notes-fixture.app', installable('https://notes-fixture.app', { name: 'Notes Fixture', screenshots: [{ src: 'https://notes-fixture.app/shot.png', sizes: '1080x1920', label: null, form: 'narrow' }] }));
     reports.set('https://plain-fixture.app', noManifest('https://plain-fixture.app'));
     reports.set('https://games-fixture.app', installable('https://games-fixture.app', { name: 'Games Fixture' }));
+    reports.set('https://guided-fixture.app', installable('https://guided-fixture.app', { name: 'Guided Fixture' }));
+    reports.set('https://badge-fixture.app', installable('https://badge-fixture.app', { name: 'Badge Fixture' }));
 
     const fetcher = {
       check: async (u) => new URL(u),
-      page: async (url) => ({ url, status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, text: page(new URL(url).hostname), via: 'test' }),
+      page: async (url) => ({ url, status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, text: page(new URL(url).hostname) + (homepageExtra.get(new URL(url).hostname) ?? ''), via: 'test' }),
       json: async () => ({ name: 'Fixture', display: 'standalone', start_url: '/', icons: [{ src: '/icon-512.png', sizes: '512x512' }] }),
     };
     const ai = {
@@ -181,7 +186,7 @@ d('bulk: end to end against Postgres', () => {
     };
     const png = new Uint8Array(20_000);
     png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    engine = bulkMod.createBulk({
+    engineOptions = {
       sql,
       env: { INDEXNOW_KEY: 'k' },
       inspectFn: async (url) => {
@@ -189,13 +194,23 @@ d('bulk: end to end against Postgres', () => {
         if (!r) throw new InspectError(`${new URL(url).hostname} does not resolve`);
         return r;
       },
+      // Our own backlink check (badge.js) reads the live homepage; here it reads the fixture's.
+      badgeCheck: async (row, { siteUrl }) => {
+        const { linksBack } = await import('../apps/web/src/badge.js');
+        const found = linksBack(homepageExtra.get(new URL(row.origin).hostname) ?? '', row.slug, siteUrl);
+        badgeChecks.push({ slug: row.slug, found });
+        // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
+        await sql`update apps set badge_verified_at = ${found ? new Date() : null}, badge_checked_at = now() where id = ${row.id}`;
+        return { verified: found };
+      },
       fetcher,
       ai,
       reputation: false,
       screenshot: { capture: async () => ({ desktop: { bytes: png, mime: 'image/png', width: 1440, height: 900, via: 'fake' }, errors: [] }) },
       backoffMs: 10,
       pollMs: 20,
-    });
+    };
+    engine = bulkMod.createBulk(engineOptions);
     bulkMod.setBulk(engine);
   });
 
@@ -293,7 +308,133 @@ d('bulk: end to end against Postgres', () => {
     const bare = await app.request('/api/submit/bulk');
     expect(bare.status).toBe(302);
     expect(bare.headers.get('location')).toBe('/submit/bulk');
-    expect((await app.request('/submit')).headers.get('location')).toBe('/console/submit');
+    expect((await app.request('/publish')).headers.get('location')).toBe('/console/submit');
+  });
+
+  test('/submit is the five-step page: Website, Screenshot, Review, Badge, Live', async () => {
+    const res = await app.request('/submit');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('class="guided-submit"');
+    expect(html).toContain('data-action="/api/submit/bulk"');
+    expect(html).toContain('data-site="localhost:3999"');
+    expect([...html.matchAll(/<li data-step="(\w+)"/g)].map((m) => m[1])).toEqual(['website', 'screenshot', 'review', 'badge', 'live']);
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toContain('href="/console/submit"');
+    expect(html).toContain('social.w3bs.org/intent/compose');
+    expect(html).not.toContain('\u2014');
+    // The header button leads here; the package's bare page is not served.
+    expect(html).toContain('<a class="cta" href="/submit">Submit app</a>');
+    const bare = await app.request('/api/submit/bulk/guided');
+    expect(bare.status).toBe(302);
+    expect(bare.headers.get('location')).toBe('/submit');
+  });
+
+  const post = (path, body, ip = '203.0.113.20') =>
+    app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': ip }, body: JSON.stringify(body) });
+  const waitFor = async (batchId, done, ms = 20_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; ) {
+      await engine.tick();
+      const s = await (await app.request(`/api/submit/bulk/${batchId}`)).json();
+      if (done(s)) return s;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    throw new Error('timed out');
+  };
+
+  test('guided: a review:true submission waits for its submitter, takes edits, then lists through the same rules', async () => {
+    const res = await post('/api/submit/bulk', { url: 'https://guided-fixture.app', review: true });
+    expect(res.status).toBe(202);
+    const { batchId } = await res.json();
+    const held = await waitFor(batchId, (s) => s.items[0]?.awaiting === 'review');
+    expect(held.finished).toBe(false);
+    expect(held.items[0].review.shortDescription).toBe('A notes app that syncs across devices.');
+    expect(held.items[0].screenshot).toBe(`${SITE}/shots/${bulkMod.imageId('https://guided-fixture.app')}.png`);
+    expect(held.guided.categories).toContain('Productivity');
+    expect(held.guided.badge.required).toBe(false);
+    // The badge step offers our by-site badge for this very site.
+    expect(held.guided.badge.html).toBe(`<a href="${SITE}/for?site=guided-fixture.app"><img src="${SITE}/for.svg?site=guided-fixture.app" alt="Get it on pwamart" width="200" height="44" loading="lazy"></a>`);
+    expect((await sql`select 1 as x from apps where origin = 'https://guided-fixture.app'`).length).toBe(0);
+
+    // No badge on the homepage yet: not verified, and still publishable.
+    const nb = await (await post(`/api/submit/bulk/${batchId}/badge`, {})).json();
+    expect(nb.verified).toBe(false);
+
+    // Links are refused in edits; a category that is not ours too.
+    expect((await post(`/api/submit/bulk/${batchId}/review`, { shortDescription: 'Buy at https://spam.example' })).status).toBe(400);
+    expect((await post(`/api/submit/bulk/${batchId}/review`, { category: 'Nonsense' })).status).toBe(400);
+
+    const ok = await post(`/api/submit/bulk/${batchId}/review`, { name: 'Guided Notes', shortDescription: 'Notes that follow you.', category: 'Utilities', tags: 'notes, sync' });
+    expect(ok.status).toBe(200);
+    const done = await waitFor(batchId, (s) => s.finished);
+    expect(done.items[0].state).toBe('done');
+    expect(done.items[0].url).toBe(`${SITE}/apps/guided-notes`);
+    const [a] = await sql`select a.*, p.claimable from apps a join publishers p on p.id = a.publisher_id where a.slug = 'guided-notes'`;
+    expect(a).toMatchObject({ status: 'published', source: 'bulk', name: 'Guided Notes', summary: 'Notes that follow you.', category: 'utilities', claimable: true, badge_verified_at: null });
+    // Publishing twice is refused.
+    expect((await post(`/api/submit/bulk/${batchId}/review`, {})).status).toBe(409);
+  });
+
+  test('guided: a site that is not an installable web app is turned away before review', async () => {
+    const { batchId } = await (await post('/api/submit/bulk', { url: 'plain-fixture.app', review: true })).json();
+    const s = await waitFor(batchId, (x) => x.finished);
+    expect(s.items[0]).toMatchObject({ state: 'rejected', reason: 'no web app manifest' });
+  });
+
+  test('guided: the badge on the homepage is found, and our own backlink check gives the listing its check mark', async () => {
+    homepageExtra.set('badge-fixture.app', `<footer><a href="https://pwamart.com/for?site=badge-fixture.app"><img src="https://pwamart.com/for.svg?site=badge-fixture.app" alt="Get it on pwamart"></a></footer>`);
+    // The engine looks for a link to the site's own host; SITE is localhost here, so name pwamart.com.
+    const withBadge = bulkMod.createBulk({ ...engineOptions, badge: { ...bulkMod.guidedBadge(SITE), host: 'pwamart.com' } });
+    bulkMod.setBulk(withBadge);
+    try {
+      const { batchId } = await (await post('/api/submit/bulk', { url: 'https://badge-fixture.app', review: true })).json();
+      const wait = async (done) => {
+        for (const end = Date.now() + 20_000; Date.now() < end; ) {
+          await withBadge.tick();
+          const s = await withBadge.status(batchId);
+          if (done(s)) return s;
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        throw new Error('timed out');
+      };
+      await wait((s) => s.items[0]?.awaiting === 'review');
+      const b = await (await post(`/api/submit/bulk/${batchId}/badge`, {})).json();
+      expect(b.verified).toBe(true);
+      expect((await post(`/api/submit/bulk/${batchId}/review`, {})).status).toBe(200);
+      const s = await wait((x) => x.finished);
+      expect(s.items[0].url).toBe(`${SITE}/apps/badge-fixture`);
+      expect(badgeChecks).toContainEqual({ slug: 'badge-fixture', found: true });
+      const [a] = await sql`select badge_verified_at from apps where slug = 'badge-fixture'`;
+      expect(a.badge_verified_at).not.toBeNull();
+    } finally {
+      await withBadge.stop();
+      bulkMod.setBulk(engine);
+    }
+  });
+
+  test('an app page carries the share row: every network as a plain link, "<name>, found on <site>"', async () => {
+    const res = await app.request('/apps/notes-fixture');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const row = /<div class="share-row"[\s\S]*?<\/div>/.exec(html)[0];
+    const hrefs = [...row.matchAll(/<a data-net="([\w-]+)" href="([^"]+)"/g)].map((m) => [m[1], m[2].replace(/&amp;/g, '&')]);
+    expect(hrefs.map(([id]) => id)).toEqual(['x', 'bluesky', 'w3bs', 'mastodon', 'linkedin', 'reddit', 'hn', 'threads', 'facebook', 'telegram', 'whatsapp', 'email']);
+    const by = Object.fromEntries(hrefs);
+    const said = encodeURIComponent('Notes Fixture, found on localhost:3999');
+    const link = encodeURIComponent(`${SITE}/apps/notes-fixture`);
+    expect(by.w3bs).toBe(`https://social.w3bs.org/intent/compose?text=${encodeURIComponent(`Notes Fixture, found on localhost:3999 ${SITE}/apps/notes-fixture`)}`);
+    expect(by.x).toBe(`https://x.com/intent/post?text=${said}&url=${link}`);
+    expect(by.bluesky).toStartWith('https://bsky.app/intent/compose?text=');
+    expect(row).toContain(`data-copy-link="${SITE}/apps/notes-fixture"`);
+    expect(row).not.toContain('<script');
+    // The share and badge builder below is still there.
+    expect(html).toContain('id="share"');
+    expect(html).toContain('id="badge"');
+
+    const api = await (await app.request('/api/v1/apps/notes-fixture/share')).json();
+    expect(api.text).toBe('Notes Fixture, found on localhost:3999');
+    expect(api.links.find((l) => l.id === 'w3bs').href).toBe(by.w3bs);
+    expect((await app.request('/api/v1/apps/nothing-here/share')).status).toBe(404);
   });
 
   test('the IndexNow key file is served only for the configured key', async () => {
@@ -337,5 +478,31 @@ d('bulk: end to end against Postgres', () => {
     const st = JSON.parse((await rpc('bulk_status', { batchId })).content[0].text);
     expect(st.finished).toBe(true);
     expect(st.items[0]).toMatchObject({ state: 'rejected', reason: 'no web app manifest' });
+  });
+
+  test('MCP: bulk_submit review=true, bulk_status shows the held listing, bulk_badge, bulk_review, share_links', async () => {
+    reports.set('https://mcp-fixture.app', installable('https://mcp-fixture.app', { name: 'Mcp Fixture' }));
+    const rpc = async (name, args) =>
+      (await (await app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.10' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
+    const read = (r) => JSON.parse(r.content[0].text);
+    const { batchId } = read(await rpc('bulk_submit', { domains: 'mcp-fixture.app', review: true }));
+    let st;
+    for (const end = Date.now() + 20_000; Date.now() < end; ) {
+      await engine.tick();
+      st = read(await rpc('bulk_status', { batchId }));
+      if (st.items[0]?.awaiting) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(st.items[0]).toMatchObject({ awaiting: 'review', review: { category: 'Productivity' } });
+    expect(st.categories).toContain('Games');
+    expect(read(await rpc('bulk_badge', { batchId })).verified).toBe(false);
+    const pub = await rpc('bulk_review', { batchId, name: 'Mcp Fixture', shortDescription: 'Listed by an agent.' });
+    expect(pub.isError).toBeFalsy();
+    await engine.drain({ timeoutMs: 20_000 });
+    st = read(await rpc('bulk_status', { batchId }));
+    expect(st.items[0]).toMatchObject({ state: 'done', url: `${SITE}/apps/mcp-fixture` });
+    const share = read(await rpc('share_links', { slug: 'mcp-fixture' }));
+    expect(share.text).toBe('Mcp Fixture, found on localhost:3999');
+    expect(share.links.map((l) => l.id)).toContain('w3bs');
   });
 });

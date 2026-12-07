@@ -13,7 +13,7 @@
         "@profullstack/affiliates": "0.3.0",
         "@profullstack/ai-providers": "0.1.2",
         "@profullstack/auth-system": "^0.8.3",
-        "@profullstack/bulk-submit": "0.1.1",
+        "@profullstack/bulk-submit": "0.2.0",
         "@profullstack/coinpay-onboard": "^0.5.1",
         "@profullstack/cross-promo": "^0.1.0",
         "@profullstack/footer": "latest",
@@ -36,7 +36,7 @@
     },
     "packages/cli": {
       "name": "@profullstack/pwamart",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "bin": {
         "pwamart": "./bin/pwamart.mjs",
       },
@@ -55,7 +55,7 @@
     },
     "packages/mcp": {
       "name": "@profullstack/pwamart-mcp",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "bin": {
         "pwamart-mcp": "./bin/pwamart-mcp.mjs",
       },
@@ -119,7 +119,7 @@
 
     "@profullstack/auth-system": ["@profullstack/auth-system@0.8.3", "", { "dependencies": { "bcryptjs": "^2.4.3", "jsonwebtoken": "^9.0.2", "uuid": "^11.1.0" }, "peerDependencies": { "@supabase/supabase-js": "^2.49.4", "mongodb": "^6.5.0", "mysql2": "^3.9.2", "pg": "^8.11.3", "pocketbase": "^0.21.1" }, "optionalPeers": ["@supabase/supabase-js", "mongodb", "mysql2", "pg", "pocketbase"] }, "sha512-goafDEaq8XDDCChfAfi8wvUxn1xMeGWXpr7XEH9czFU/eIq9PkehGRTy3d/YP2BGzO1iIxrTAb2m2eOMTMdYUA=="],
 
-    "@profullstack/bulk-submit": ["@profullstack/bulk-submit@0.1.1", "", { "dependencies": { "@profullstack/ai-providers": "^0.3.3", "@profullstack/scraper-daemon": "^0.4.0" }, "peerDependencies": { "playwright": ">=1.40" }, "optionalPeers": ["playwright"], "bin": { "bulk-submit": "bin/bulk-submit.js" } }, "sha512-c/yLNuPfnqWePV8ZHcagkNSpt60FFB1FlNnAs8MKukz7y61sgEtGK1ZspMs1lGoGaDXjvsIhfzXFtXt5wMNGKQ=="],
+    "@profullstack/bulk-submit": ["@profullstack/bulk-submit@0.2.0", "", { "dependencies": { "@profullstack/ai-providers": "^0.3.3", "@profullstack/scraper-daemon": "^0.4.0" }, "peerDependencies": { "playwright": ">=1.40" }, "optionalPeers": ["playwright"], "bin": { "bulk-submit": "bin/bulk-submit.js" } }, "sha512-5XGVVzOjDy+1+3JWnc8j8dD0Nt52/ZTycDUgPUaHvBIjMgVeltD0i1P40rshLwdp6FHcLUWhmYCIBTSgRShg2g=="],
 
     "@profullstack/coinpay-onboard": ["@profullstack/coinpay-onboard@0.5.1", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.32.2", "zod": "^4.6.7" }, "bin": { "coinpay-onboard": "bin/coinpay-onboard" } }, "sha512-vuM/1vYvkXP2E/tBcTBZ8JY4K49qtSPPY1N9XRQvIlcy0Sezr+spOf6vYBkRPhasKcFqda44MRLgxPseG9Kvdg=="],
 
