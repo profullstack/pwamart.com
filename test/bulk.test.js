@@ -199,6 +199,7 @@ d('bulk: end to end against Postgres', () => {
         const { linksBack } = await import('../apps/web/src/badge.js');
         const found = linksBack(homepageExtra.get(new URL(row.origin).hostname) ?? '', row.slug, siteUrl);
         badgeChecks.push({ slug: row.slug, found });
+        // threatcrush-disable-next-line sql-template-interpolation  postgres.js tagged template: ${} is a bound parameter
         await sql`update apps set badge_verified_at = ${found ? new Date() : null}, badge_checked_at = now() where id = ${row.id}`;
         return { verified: found };
       },
