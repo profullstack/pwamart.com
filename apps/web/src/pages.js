@@ -464,7 +464,7 @@ export function homePage({ featured, top, fresh, counts, stats, features = {}, s
 
 /* ------------------------------------------------------------- browse -- */
 
-export function browsePage({ q, category, sort, list, counts, offset, limit, stats, publisher = null, feature = null, features = {}, surface = null, surfaces = {}, adult = false, notice = null }) {
+export function browsePage({ q, category, sort, list, counts, offset, limit, stats, publisher = null, feature = null, features = {}, surface = null, surfaces = {}, adult = false, notice = null, ads = true }) {
   const base = publisher ? `Apps by ${publisher.name}` : q ? `“${q}”` : category ? CATEGORY_NAMES[category] ?? 'Apps' : 'All web apps';
   const offlineTitle = feature === 'offline' ? (q || category || publisher ? `${base} · works offline` : 'Web apps that work offline') : base;
   const title = surface && surface !== 'pwa' ? `${offlineTitle} · with ${{ cli: 'a CLI', api: 'an API', mcp: 'an MCP server' }[surface]}` : offlineTitle;
@@ -496,7 +496,7 @@ export function browsePage({ q, category, sort, list, counts, offset, limit, sta
     ${offlineChip}
     ${q ? '' : `<div class="chips" style="margin-top:12px">${sorts.map(([k, n]) => `<a class="chip${(sort || 'top') === k ? ' on' : ''}" href="/apps?${new URLSearchParams({ ...(category ? { category } : {}), ...(publisher ? { publisher: publisher.slug } : {}), ...(feature ? { feature } : {}), ...(surface ? { surface } : {}), sort: k })}">${n}</a>`).join('')}</div>`}
   </section>
-  ${list.apps.length ? adSlot('browse') : ''}
+  ${ads && list.apps.length ? adSlot('browse') : ''}
   <section class="block" style="padding-top:0">${grid(list.apps, q ? 'Nothing matches that search.' : 'No apps in this category yet.')}</section>
   <div class="pager">
     ${offset > 0 ? `<a class="btn" href="${e(qs(Math.max(0, offset - limit)))}">← Previous</a>` : ''}
@@ -576,7 +576,7 @@ const SURFACE_ICONS = {
   bot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>',
 };
 
-export function appPage({ app, publisher, reviews, related, releases = [], comments = [], stats, notice = null }) {
+export function appPage({ app, publisher, reviews, related, releases = [], comments = [], stats, notice = null, ads = true }) {
   const start = safeUrl(app.start_url) || safeUrl(app.url);
   const host = (() => {
     try {
@@ -709,7 +709,7 @@ export function appPage({ app, publisher, reviews, related, releases = [], comme
           ? `<div class="panel"><h3 style="display:flex;gap:10px;align-items:center">${safeUrl(publisher.avatar_url) ? `<img src="${e(safeUrl(publisher.avatar_url))}" width="32" height="32" alt="" referrerpolicy="no-referrer" style="border-radius:8px;object-fit:cover">` : ''}${e(publisher.name)} ${publisher.verified ? CHECK : ''}</h3>${publisher.bio ? `<p class="muted" style="margin:0 0 8px;font-size:14px">${e(publisher.bio)}</p>` : ''}<a href="/publishers/${e(publisher.slug)}">More from this publisher →</a></div>`
           : ''
       }
-      ${adSlot('app')}
+      ${ads ? adSlot('app') : ''}
     </aside>
   </div>
   ${related.length ? `<section class="block"><div class="block-head"><h2>More in ${e(app.category_name)}</h2></div>${grid(related)}</section>` : ''}

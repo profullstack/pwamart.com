@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { configured, db, ping } from '@pwamart/db';
 import { Hono } from 'hono';
 import { api, coinpayWebhook, currentUser } from './api.js';
+import { currentPlan } from './billing.js';
 import * as auth from './auth.js';
 import { getCookie } from 'hono/cookie';
 import { mountOAuth } from './oauth.js';
@@ -128,6 +129,18 @@ async function member(c) {
   return user ?? null;
 }
 
+/**
+ * Does this reader see ads? Visitors and free accounts do; an account on a paid
+ * plan does not. If the plan cannot be read, a signed-in reader gets no ad.
+ * html() keeps every signed-in page out of shared caches, so a paid reader's
+ * ad-free copy and a visitor's copy never mix.
+ */
+async function showsAds(c) {
+  const user = await member(c);
+  if (!user) return true;
+  return currentPlan(user.id).then((p) => p.key === 'free', () => false);
+}
+
 /** Off to sign in, and back to this page afterwards (the console keeps ?next= across the emailed link). */
 const toSignin = (c) => {
   const u = new URL(c.req.url);
@@ -215,7 +228,7 @@ app.get('/apps', async (c) => {
   ]);
   const notice = adult ? adultNotice(c) : null;
   if (adult) adultHeaders(c);
-  return html(c, browsePage({ q, category, sort, list, counts, offset, limit, stats: s, publisher, feature, features, surface, surfaces, adult: Boolean(user), notice }));
+  return html(c, browsePage({ q, category, sort, list, counts, offset, limit, stats: s, publisher, feature, features, surface, surfaces, adult: Boolean(user), notice, ads: await showsAds(c) }));
 });
 
 app.get('/publishers', async (c) => {
@@ -242,7 +255,7 @@ app.get('/apps/:slug', async (c) => {
   ]);
   const related = rel.apps.filter((x) => x.slug !== a.slug).slice(0, 6);
   const releases = await db()`select * from app_releases where app_id = ${row.id} order by created_at desc limit 3`;
-  return html(c, appPage({ app: a, publisher, reviews, comments, related, releases, stats: s, notice: isAdult(row) ? adultNotice(c) : null }));
+  return html(c, appPage({ app: a, publisher, reviews, comments, related, releases, stats: s, notice: isAdult(row) ? adultNotice(c) : null, ads: await showsAds(c) }));
 });
 
 // iOS one-tap install: one app, or a bundle (?apps=a,b,c).
