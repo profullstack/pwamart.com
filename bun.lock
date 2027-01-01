@@ -25,7 +25,7 @@
         "@profullstack/stack": "^0.5.0",
         "@profullstack/throttle": "^0.5.2",
         "@profullstack/weekly-digest": "0.2.1",
-        "@profullstack/x402-gateway": "^0.20.0",
+        "@profullstack/x402-gateway": "^0.25.0",
         "@pwamart/db": "workspace:*",
         "@pwamart/payments": "workspace:*",
         "@simplewebauthn/browser": "^14.0.0",
@@ -161,7 +161,7 @@
 
     "@profullstack/weekly-digest": ["@profullstack/weekly-digest@0.2.1", "", {}, "sha512-jVKQSJN2/YDtfvCGL6EQlKWqTTV2ufyMumnmcwq8WFsfem3q0OaqsfhTjdsuUnO/w1jOopzQa6BVBRyg7hztZg=="],
 
-    "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.20.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA=="],
+    "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.25.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-xgHkJwy3fm1troFXgJJF0iPNksXtdH1JXsIJbmWAeArsdR4Zdy9SpUXD9ee3uGM1PJCXZl2Y5jxXgJpvcg+w+Q=="],
 
     "@pwamart/db": ["@pwamart/db@workspace:packages/db"],
 
@@ -412,6 +412,8 @@
     "@profullstack/bulk-submit/@profullstack/ai-providers": ["@profullstack/ai-providers@0.3.3", "", { "bin": { "ai-providers": "src/cli.js" } }, "sha512-8nams0QzinxZ6vcycOvQXp2h10pVRTj5dk6Z7sX2xY0RdWwwb1KO+7MhqJsW9WRyNNKOApt0lGd+N2FxO+f6MQ=="],
 
     "@profullstack/pwamart-mcp/@profullstack/pwamart": ["@profullstack/pwamart@0.10.1", "", { "dependencies": { "@profullstack/auth-system": "^0.8.3", "@profullstack/hqtui": "^0.11.1" }, "bin": { "pwamart": "bin/pwamart.mjs" } }, "sha512-gSm4ry+JNIrZC4Lh7out9sYIEUxrZdaxB3PbhyiIYpdcg/zcixJPEbr4Nwb1PXKyRYZZqXCMMVaeqhu2hh3y/g=="],
+
+    "@profullstack/throttle/@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.20.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA=="],
 
     "body-parser/content-type": ["content-type@2.1.0", "", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
 

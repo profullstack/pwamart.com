@@ -37,7 +37,22 @@ let built = null;
 function build() {
   const apiKey = process.env.COINPAY_X402_KEY;
   const gateway = apiKey
-    ? createGateway({ siteUrl: config.siteUrl, coinpay: { apiKey }, payTo: process.env.CRAWL_PAY_TO, openPaths: ['/i/', '/privacy', '/terms'] })
+    ? createGateway({
+        siteUrl: config.siteUrl,
+        coinpay: { apiKey },
+        payTo: process.env.CRAWL_PAY_TO,
+        openPaths: ['/i/', '/privacy', '/terms'],
+        // A browser from a data centre pays (x402-gateway 0.25): 2027-01-01, a
+        // third of the Chrome page loads here came from hosting and proxy
+        // networks, about one page per address. Verified search crawlers read.
+        chargeHosting: true,
+        // A deep page opened straight from nowhere, over and over from new
+        // addresses, is the other swarm here (0.21): past 20 in 5 minutes
+        // each one is sold a pass. Links from pages, search and other sites
+        // are untouched.
+        coldDirect: { paths: ['/apps/', '/publishers/'] },
+        trustedCrawlers: [{ userAgent: 'niche-db/', cidrs: ['172.16.0.0/12', '127.0.0.0/8', '23.95.228.174/32'] }],
+      })
     : null;
   const throttle = createThrottle({
     gateway,
