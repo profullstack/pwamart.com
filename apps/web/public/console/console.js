@@ -463,6 +463,7 @@ async function appDetail(slug, note = '') {
       <span id="publish-copy-status" class="muted" aria-live="polite"></span>
     </section>` : ''}
 
+    ${app.status === 'published' && !app.featured && app.category !== 'adult' ? `<div data-cp-slot="listing-success" data-cp-entity="${esc(slug)}"></div>` : ''}
     ${app.status === 'published' ? '<div class="panel" id="featured-panel" style="margin-bottom:22px"><p class="muted">Loading…</p></div>' : ''}
 
     <h2 style="margin-bottom:12px">Listing</h2>
@@ -1132,11 +1133,15 @@ async function featuredPanel(slug) {
       $('#credit-feature').disabled = false;
     }
   });
+  // From an offer: bring the panel it talks about into view, with nothing bought yet.
+  if (new URLSearchParams(location.search).get('feature') === '1' && !paid) box.scrollIntoView({ block: 'center' });
   $('#buy-feature').addEventListener('click', async () => {
     $('#buy-feature').disabled = true;
     $('#fmsg').innerHTML = '<span class="muted">Opening CoinPay…</span>';
     try {
-      const r = await api(`/apps/${encodeURIComponent(slug)}/feature`, { method: 'POST' });
+      // Set by CrawlProof's stats tag whether or not it showed an offer, so a sale counts either way.
+      const decision = document.querySelector('[data-cp-decision]')?.dataset.cpDecision ?? new URLSearchParams(location.search).get('cp_d') ?? undefined;
+      const r = await api(`/apps/${encodeURIComponent(slug)}/feature`, { method: 'POST', body: { decision } });
       location.assign(r.checkout_url);
     } catch (err) {
       $('#fmsg').innerHTML = errBox(err);

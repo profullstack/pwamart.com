@@ -23,6 +23,7 @@ import { mountProfileRoutes, validateProfile } from '@profullstack/profile';
 import { profiles } from './user-profile.js';
 import * as credits from './credits.js';
 import { COINPAY_EMAIL_DOMAIN } from './coinpay-signin.js';
+import * as conversions from './conversions.js';
 
 /**
  * /api/v1: the only thing any client talks to. The store pages, the publisher
@@ -1177,7 +1178,8 @@ api.post('/apps/:slug/feature', async (c) => {
     return c.json({ ...r, paid_with: 'credit', days: newsletter.FEATURED.days });
   }
   if (!paymentsEnabled()) return c.json({ error: 'payments are not switched on yet' }, 503);
-  const { checkoutUrl } = await createCheckout({
+  const facts = await conversions.beforeCheckout(c, user, b.decision);
+  const { checkoutUrl, paymentRef } = await createCheckout({
     user,
     // A CoinPay hosted checkout session: who paid, any coin the business holds or PayPal.
     email: user.email,
@@ -1188,6 +1190,7 @@ api.post('/apps/:slug/feature', async (c) => {
     successUrl: `${config.siteUrl}/console/apps/${row.slug}?featured=1`,
     cancelUrl: `${config.siteUrl}/console/apps/${row.slug}`,
   });
+  await conversions.checkoutOpened(facts, { paymentRef, user, product: 'featured_week', amountCents: newsletter.FEATURED.priceCents });
   return c.json({ checkout_url: checkoutUrl, price_cents: newsletter.FEATURED.priceCents, days: newsletter.FEATURED.days });
 });
 
@@ -1258,6 +1261,21 @@ api.get('/billing', async (c) => {
   return c.json({ ...state, usage, payments, plans: PLANS, payments_enabled: paymentsEnabled() });
 });
 
+/** A friend's referral code, typed in before paying. */
+api.post('/referral', async (c) => {
+  await requireUser(c);
+  const r = await conversions.useCode(c, (await body(c)).code);
+  return r.ok ? c.json({ ok: true, message: 'Code added. Whoever sent you is credited when your first order settles.' }) : c.json({ error: r.error }, r.status);
+});
+
+/** Staff: record a refund made in CoinPay, so a referral reward for it is taken back. */
+api.post('/admin/payments/:ref/refund', async (c) => {
+  await requireAdmin(c);
+  const b = await body(c);
+  const r = await conversions.refunded(c.req.param('ref'), { refundId: b.refund_id, amountCents: b.amount_cents });
+  return r.ok ? c.json(r) : c.json({ error: r.error }, 400);
+});
+
 /** Price and timing of buying a plan now, without starting a payment. */
 api.get('/billing/quote', async (c) => {
   const user = await requireUser(c);
@@ -1274,9 +1292,10 @@ api.post('/billing/checkout', async (c) => {
   if (!paymentsEnabled()) return c.json({ error: 'payments are not switched on yet' }, 503);
   const q = await quote(user.id, plan);
   if (q.kind === 'staff') return c.json({ error: 'staff accounts are not billed' }, 400);
+  const facts = await conversions.beforeCheckout(c, user, null);
   const p = PLANS[plan];
   const what = { new: '1 year', renew: '1 more year', upgrade: 'upgrade, 1 year from today', downgrade: `1 year from ${q.starts_at.toISOString().slice(0, 10)}` }[q.kind];
-  const { checkoutUrl } = await createCheckout({
+  const { checkoutUrl, paymentRef } = await createCheckout({
     user,
     // A CoinPay hosted checkout session: who paid, any coin the business holds or PayPal.
     email: user.email,
@@ -1287,6 +1306,8 @@ api.post('/billing/checkout', async (c) => {
     successUrl: `${config.siteUrl}/console/billing?paid=1`,
     cancelUrl: `${config.siteUrl}/console/billing`,
   });
+  // Plans are reported as sales; only a first featured week can earn a referral.
+  await conversions.checkoutOpened(facts, { paymentRef, user, product: `plan_${plan}_${q.kind}`, amountCents: q.amount_cents });
   return c.json({ checkout_url: checkoutUrl, quote: q });
 });
 
@@ -1327,7 +1348,11 @@ export async function coinpayWebhook(c) {
   }
   const result = await settleWebhook(payload, {
     grant: async (tx, { meta, payment }) => {
-      if (meta.product === 'featured') return newsletter.grantFeatured(tx, { meta, payment });
+      if (meta.product === 'featured') {
+        const r = await newsletter.grantFeatured(tx, { meta, payment });
+        await conversions.settled(tx, { payment, fulfilled: Boolean(r?.featured) });
+        return r;
+      }
       if (!meta.user_id || !payment || !PLANS[meta.plan] || meta.plan === 'free') return null;
       // The amount is the one WE recorded at checkout. An upgrade was priced with a
       // credit, so only a full-price purchase is held to the list price.
@@ -1335,9 +1360,13 @@ export async function coinpayWebhook(c) {
       const [fresh] = await tx`insert into plan_grants (payment_id, user_id, plan) values (${payment.id}, ${meta.user_id}, ${meta.plan})
                                on conflict (payment_id) do nothing returning payment_id`;
       if (!fresh) return { already: true };
-      return applyPurchase(tx, { userId: meta.user_id, plan: meta.plan, kind: meta.kind, paymentId: payment.id });
+      const applied = await applyPurchase(tx, { userId: meta.user_id, plan: meta.plan, kind: meta.kind, paymentId: payment.id });
+      await conversions.settled(tx, { payment, fulfilled: Boolean(applied) });
+      return applied;
     },
   }).catch((err) => ({ error: err.message }));
+  const bad = /^status (failed|expired|cancell?ed|underpaid)$/.exec(result?.reason ?? '');
+  if (bad) await conversions.failed(payload?.data?.checkout_session_id ?? payload?.data?.payment_id, bad[1]);
   return c.json({ ok: true, result });
 }
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { referralVisit } from './conversions.js';
 import { configured, db, ping } from '@pwamart/db';
 import { Hono } from 'hono';
 import { api, coinpayWebhook, currentUser } from './api.js';
@@ -60,6 +61,10 @@ app.use('*', async (c, next) => {
       "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://crawlproof.com https://cdn.jsdelivr.net; connect-src 'self' https://crawlproof.com https://pit.world; frame-src https://crawlproof.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://pit.world",
     );
 });
+
+// A referral link's one-time token is traded and gone from the address before any page,
+// script or analytics can see it.
+app.use('*', referralVisit);
 
 // Crawl gateway + app-wide throttle (x402 pass instead of a 429): see throttle.js.
 app.use('*', trafficGuard());

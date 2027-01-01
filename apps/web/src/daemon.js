@@ -1,6 +1,7 @@
 import { db } from '@pwamart/db';
 import { dueReminders, markReminded } from './billing.js';
 import { ADULT, config } from './config.js';
+import { sendEvents } from './conversions.js';
 import { sendRenewalReminder } from './mail.js';
 import { expireFeatured, sendBatch, syncFeaturedAds } from './newsletter.js';
 
@@ -307,6 +308,11 @@ addJob('badge-check', 60_000, async () => {
 addJob('featured-expiry', 10 * 60_000, () => expireFeatured());
 // Its free CrawlProof campaign starts after the payment settles and pauses when the week ends.
 addJob('featured-ads', 2 * 60_000, () => syncFeaturedAds());
+// Order facts for CrawlProof Conversions. Does nothing until its secret is set.
+addJob('conversions', 30_000, async () => {
+  const r = await sendEvents();
+  if (r.sent || r.failed) console.log(`[daemon] conversions ${JSON.stringify(r)}`);
+});
 // A queued issue goes out 50 subscribers a minute, each delivery claimed before it is sent.
 addJob('newsletter-send', 60_000, () => sendBatch());
 
